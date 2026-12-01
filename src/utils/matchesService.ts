@@ -39,7 +39,7 @@ export const DEFAULT_TEAM_COUNTS_ENDPOINTS = [
   '/api/team-counts',
 ] as const;
 
-export const DEFAULT_FPL_EVENT = 12;
+export const DEFAULT_FPL_EVENT = 13;
 
 export const DEFAULT_ONEDRIVE_DOWNLOAD_URLS = [
   'https://onedrive.live.com/personal/13310541d7ff2949/_layouts/15/download.aspx?share=IQCa819eDxX5RJBkUo6rcRrNAbXaYV5W9B98WTnFZfSSsew',
@@ -1485,6 +1485,30 @@ export function buildTeamFixtureLookupClient(
   return result;
 }
 
+function resolvePlayerSlotWeightClient(
+  player: Pick<FplSquadPlayer, 'isCaptain' | 'multiplier'>,
+  isTripleCaptain: boolean,
+  hasPromotedViceCaptain: boolean = false,
+): number {
+  const mult =
+    typeof player.multiplier === 'number' && Number.isFinite(player.multiplier)
+      ? player.multiplier
+      : 1;
+  if (player.isCaptain) {
+    if (mult === 0 && hasPromotedViceCaptain) {
+      return 0;
+    }
+    return isTripleCaptain || mult >= 3 ? 3 : 2;
+  }
+  if (mult >= 3) {
+    return 3;
+  }
+  if (mult === 2) {
+    return 2;
+  }
+  return 1;
+}
+
 export function computeSquadPlayCounts(squad: FplSquadData | null | undefined): FplSquadPlayCounts {
   if (!squad) {
     return {
@@ -1501,7 +1525,7 @@ export function computeSquadPlayCounts(squad: FplSquadData | null | undefined): 
   const isBenchBoost = normalizedChip === 'bboost' || normalizedChip === 'bb';
   const isTripleCaptain = normalizedChip === '3xc' || normalizedChip === 'tc';
   const pool = isBenchBoost ? [...squad.startingXI, ...squad.bench] : squad.startingXI;
-  const hasExplicitCaptain = pool.some((p) => p.isCaptain);
+  const hasPromotedViceCaptain = pool.some((p) => !p.isCaptain && Number.isFinite(p.multiplier) && p.multiplier >= 2);
 
   let played = 0;
   let playing = 0;
@@ -1509,16 +1533,7 @@ export function computeSquadPlayCounts(squad: FplSquadData | null | undefined): 
   let total = 0;
 
   for (const player of pool) {
-    let weight = 1;
-    if (hasExplicitCaptain) {
-      if (player.isCaptain) {
-        weight = isTripleCaptain || player.multiplier >= 3 ? 3 : 2;
-      }
-    } else if (player.multiplier >= 3) {
-      weight = 3;
-    } else if (player.multiplier === 2) {
-      weight = 2;
-    }
+    const weight = resolvePlayerSlotWeightClient(player, isTripleCaptain, hasPromotedViceCaptain);
 
     const status =
       player.fixtureStatus === 'finished' ||
@@ -2046,7 +2061,7 @@ const PREVIEW_SAMPLE_ENTRY_122_PICKS = {
   active_chip: null,
   automatic_subs: [],
   entry_history: {
-    event: 12,
+    event: 13,
     points: 0,
     total_points: 712,
     rank: 145820,
@@ -2537,19 +2552,12 @@ export function accumulateSquadPlayerBucketsClient(
     ? squad.bench.filter((p) => typeof p.position !== 'number' || p.position > 11)
     : [];
   const pool = isBenchBoost ? [...startingXI, ...bench] : startingXI;
-  const hasExplicitCaptain = pool.some((p) => p.isCaptain);
+  const hasPromotedViceCaptain = pool.some((p) => !p.isCaptain && Number.isFinite(p.multiplier) && p.multiplier >= 2);
 
   for (const player of pool) {
-    const mult = Number.isFinite(player.multiplier) ? player.multiplier : 1;
-    let weight = 1;
-    if (hasExplicitCaptain) {
-      if (player.isCaptain) {
-        weight = isTripleCaptain || mult >= 3 ? 3 : 2;
-      }
-    } else if (mult >= 3) {
-      weight = 3;
-    } else if (mult === 2) {
-      weight = 2;
+    const weight = resolvePlayerSlotWeightClient(player, isTripleCaptain, hasPromotedViceCaptain);
+    if (weight <= 0) {
+      continue;
     }
 
     const minutes = typeof player.minutes === 'number' && Number.isFinite(player.minutes) ? player.minutes : 0;

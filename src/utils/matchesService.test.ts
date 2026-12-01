@@ -318,8 +318,8 @@ test('isValidFplEntryId, buildFplPlayerPhotoCandidates, and assembleFplSquadClie
   );
 
   assert.ok(squad);
-  assert.equal(DEFAULT_FPL_EVENT, 12);
-  assert.equal(squad.event, 12);
+  assert.equal(DEFAULT_FPL_EVENT, 13);
+  assert.equal(squad.event, 13);
   assert.equal(squad.eventPoints, 32);
   assert.equal(squad.startingXI.length, 1);
   assert.equal(squad.bench.length, 2);
@@ -450,7 +450,7 @@ test('resolveExcelManagerPoints and applyExcelPointsToSquad strictly use Excel d
   );
 });
 
-test('fetchFplSquadData calls /event/12/picks/ and /event/12/live/ for player cards while header points stay strictly from Excel', async () => {
+test('fetchFplSquadData calls /event/13/picks/ and /event/13/live/ for player cards while header points stay strictly from Excel', async () => {
   resetFplClientCachesForTests();
 
   const invalid = await fetchFplSquadData('-');
@@ -471,7 +471,7 @@ test('fetchFplSquadData calls /event/12/picks/ and /event/12/live/ for player ca
           text: async () => '<html>404</html>',
         };
       }
-      if (url.includes('/entry/2249544/event/12/picks/')) {
+      if (url.includes('/entry/2249544/event/13/picks/')) {
         return {
           ok: true,
           status: 200,
@@ -501,7 +501,7 @@ test('fetchFplSquadData calls /event/12/picks/ and /event/12/live/ for player ca
             }),
         };
       }
-      if (url.includes('/event/12/live/')) {
+      if (url.includes('/event/13/live/')) {
         calledLiveEndpoint = true;
         return {
           ok: true,
@@ -533,10 +533,10 @@ test('fetchFplSquadData calls /event/12/picks/ and /event/12/live/ for player ca
   assert.equal(calledLiveEndpoint, true);
   assert.equal(directResult.source, 'direct');
   assert.ok(directResult.squad);
-  assert.equal(directResult.squad.event, 12);
+  assert.equal(directResult.squad.event, 13);
   // Header points strictly reflect Excel (0), NOT FPL entry_history.points (49)
   assert.equal(directResult.squad.eventPoints, 0);
-  // Individual player cards use FPL event/12/live/ points
+  // Individual player cards use FPL event/13/live/ points
   assert.equal(directResult.squad.startingXI.length, 2);
   assert.equal(directResult.squad.startingXI[0].points, 6);
   assert.equal(directResult.squad.startingXI[1].webName, 'Saka');
@@ -544,7 +544,7 @@ test('fetchFplSquadData calls /event/12/picks/ and /event/12/live/ for player ca
   assert.equal(directResult.squad.startingXI[1].points, 18);
 });
 
-test('fetchFplSquadData falls back to entry 122 preview squad for GW12 with Excel header points and FPL live player points', async () => {
+test('fetchFplSquadData falls back to entry 122 preview squad for GW13 with Excel header points and FPL live player points', async () => {
   resetFplClientCachesForTests();
 
   const previewResult = await fetchFplSquadData(
@@ -567,9 +567,9 @@ test('fetchFplSquadData falls back to entry 122 preview squad for GW12 with Exce
   );
 
   assert.equal(previewResult.source, 'preview-fallback');
-  assert.ok(previewResult.previewNotice?.includes('الجولة 12'));
+  assert.ok(previewResult.previewNotice?.includes('الجولة 13'));
   assert.ok(previewResult.squad);
-  assert.equal(previewResult.squad.event, 12);
+  assert.equal(previewResult.squad.event, 13);
   assert.equal(previewResult.squad.eventPoints, 27);
   assert.equal(previewResult.squad.startingXI.length, 11);
   assert.equal(previewResult.squad.bench.length, 4);
@@ -620,7 +620,7 @@ test('fetchFplSquadData falls back to entry 122 preview squad for GW12 with Exce
   assert.equal(withMissingExcel.startingXI.find((p) => p.elementId === 411)?.points, 12);
 });
 
-test('fetchFplSquadData resolves GW12 opponents with (H)/(A) + badge codes for unplayed players and points for started/played players', async () => {
+test('fetchFplSquadData resolves GW13 opponents with (H)/(A) + badge codes for unplayed players and points for started/played players', async () => {
   resetFplClientCachesForTests();
 
   const rawBootstrap = {
@@ -646,7 +646,7 @@ test('fetchFplSquadData resolves GW12 opponents with (H)/(A) + badge codes for u
       if (url.startsWith('/api/fpl-squad')) {
         return { ok: false, status: 404 };
       }
-      if (url.includes('/entry/2249544/event/12/picks/')) {
+      if (url.includes('/entry/2249544/event/13/picks/')) {
         return {
           ok: true,
           status: 200,
@@ -670,7 +670,7 @@ test('fetchFplSquadData resolves GW12 opponents with (H)/(A) + badge codes for u
           text: async () => JSON.stringify(rawBootstrap),
         };
       }
-      if (url.includes('/event/12/live/')) {
+      if (url.includes('/event/13/live/')) {
         return {
           ok: true,
           status: 200,
@@ -686,7 +686,7 @@ test('fetchFplSquadData resolves GW12 opponents with (H)/(A) + badge codes for u
             }),
         };
       }
-      if (url.includes('/fixtures/?event=12')) {
+      if (url.includes('/fixtures/?event=13')) {
         return {
           ok: true,
           status: 200,
@@ -733,7 +733,7 @@ test('fetchFplSquadData resolves GW12 opponents with (H)/(A) + badge codes for u
   // Salah (LIV): minutes=90 > 0 -> hasStarted=true, shows 8 pts
   assert.equal(result.squad.startingXI[2].hasStarted, true);
   assert.equal(result.squad.startingXI[2].points, 8);
-  // Bowen (WHU): no GW12 fixture -> hasStarted=false, shows 'BGW'
+  // Bowen (WHU): no GW13 fixture -> hasStarted=false, shows 'BGW'
   assert.equal(result.squad.bench[0].hasStarted, false);
   assert.equal(result.squad.bench[0].opponentDisplay, 'BGW');
 
@@ -804,7 +804,7 @@ test('computeSquadPlayCounts accounts for captain, Triple Captain (3xc -> 13), a
   assert.deepEqual(
     computeSquadPlayCounts({
       entryId: '1',
-      event: 12,
+      event: 13,
       activeChip: null,
       eventPoints: 0,
       totalPoints: null,
@@ -821,7 +821,7 @@ test('computeSquadPlayCounts accounts for captain, Triple Captain (3xc -> 13), a
   assert.deepEqual(
     computeSquadPlayCounts({
       entryId: '1',
-      event: 12,
+      event: 13,
       activeChip: '3xc',
       eventPoints: 0,
       totalPoints: null,
@@ -838,7 +838,7 @@ test('computeSquadPlayCounts accounts for captain, Triple Captain (3xc -> 13), a
   assert.deepEqual(
     computeSquadPlayCounts({
       entryId: '1',
-      event: 12,
+      event: 13,
       activeChip: 'bboost',
       eventPoints: 0,
       totalPoints: null,
@@ -855,7 +855,7 @@ test('computeSquadPlayCounts accounts for captain, Triple Captain (3xc -> 13), a
   assert.deepEqual(
     computeSquadPlayCounts({
       entryId: '1',
-      event: 12,
+      event: 13,
       activeChip: 'bb',
       eventPoints: 0,
       totalPoints: null,
@@ -882,14 +882,14 @@ test('aggregateTeamCountsFromSquads and fetchTeamCountsData aggregate counts per
     DEFAULT_FPL_EVENT,
     ['/.netlify/functions/team-counts'],
     async (url) => {
-      assert.equal(url, '/.netlify/functions/team-counts?event=12');
+      assert.equal(url, '/.netlify/functions/team-counts?event=13');
       return {
         ok: true,
         status: 200,
         headers: { get: () => 'application/json' },
         text: async () =>
           JSON.stringify({
-            event: 12,
+            event: 13,
             teams: {
               'اولاد زبانة': { total: 25, played: 11, playing: 7, remaining: 7 },
               'اولاد الدليل': { total: 16, played: 10, playing: 2, remaining: 4 },
@@ -1025,7 +1025,7 @@ test('computeReducedPlayersBetweenTeams and playerBuckets helpers reduce live an
       '101',
       {
         entryId: '101',
-        event: 12,
+        event: 13,
         activeChip: 'bboost',
         eventPoints: 0,
         totalPoints: null,
@@ -1070,7 +1070,7 @@ test('computeReducedPlayersBetweenTeams and playerBuckets helpers reduce live an
 
   const apiResult = await fetchTeamCountsData(
     [{ id: 'p1', teamName: 'اولاد زبانة', playerName: 'Cap', playerId: '101', playerScore: 10 }],
-    12,
+    13,
     ['/.netlify/functions/team-counts'],
     async () => ({
       ok: true,
@@ -1078,7 +1078,7 @@ test('computeReducedPlayersBetweenTeams and playerBuckets helpers reduce live an
       headers: { get: () => 'application/json' },
       text: async () =>
         JSON.stringify({
-          event: 12,
+          event: 13,
           teams: { 'اولاد زبانة': { total: 24, played: 10, playing: 8, remaining: 6 } },
           playerBuckets: {
             'اولاد زبانة': {
@@ -1138,7 +1138,7 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
 
   const alreadyLoadedHome0 = {
     entryId: '1001',
-    event: 12,
+    event: 13,
     activeChip: null,
     eventPoints: 10,
     totalPoints: null,
@@ -1154,7 +1154,7 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
 
   const fetchedAway0 = {
     entryId: '2001',
-    event: 12,
+    event: 13,
     activeChip: 'bboost',
     eventPoints: 15,
     totalPoints: null,
@@ -1183,7 +1183,7 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
       { id: 'p1', teamName: 'اولاد زبانة', playerName: 'Cap A', playerId: '1001', playerScore: 10 },
       { id: 'p2', teamName: 'اولاد الدليل', playerName: 'Cap B', playerId: '2001', playerScore: 15 },
     ],
-    event: 12,
+    event: 13,
     existingSquadsByEntryId: new Map([['1001', alreadyLoadedHome0]]),
     // Simulate stale server team-counts with empty playerBuckets
     existingTeamCounts: {
@@ -1209,7 +1209,7 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
   });
 
   // Should NOT refetch already-loaded 1001, ONLY fetch missing 2001
-  assert.deepEqual(fetchedUrls, ['/.netlify/functions/fpl-squad?entryId=2001&event=12']);
+  assert.deepEqual(fetchedUrls, ['/.netlify/functions/fpl-squad?entryId=2001&event=13']);
   assert.equal(resolved.resolvedRealSquadCount, 2);
   // Home (1001 captain 2x): Haaland = 2*2 = 4 live, Palmer = 1*2 = 2 upcoming (Watkins ignored, no BB)
   // Away (2001 captain 2x + BB): Haaland = 1*2 = 2 live, Saka = 1*2 = 2 live, Palmer (BB bench) = 1*2 = 2 upcoming
@@ -1225,6 +1225,127 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
   assert.deepEqual(resolved.comparison.home.upcoming, []);
   assert.deepEqual(resolved.comparison.away.upcoming, []);
 });
+
+test('reduced players calculation sums full effective weights (4 + 2 + 1 = 7) across occurrences before subtracting opposing team', () => {
+  const mkPlayer = (
+    elementId: number,
+    webName: string,
+    position: number,
+    fixtureStatus: 'finished' | 'live' | 'upcoming',
+    isCaptain = false,
+    multiplier = position <= 11 ? 1 : 0,
+  ) => ({
+    elementId,
+    code: null,
+    webName,
+    elementType: 4,
+    positionLabel: 'FWD' as const,
+    teamShortName: 'MCI',
+    photoUrl: '',
+    position,
+    multiplier,
+    isCaptain,
+    isViceCaptain: false,
+    fixtureStatus,
+    hasStarted: fixtureStatus !== 'upcoming',
+    points: 0,
+  });
+
+  // Home team:
+  // - Member 0 (index 0 -> 2x) captains Haaland (2x) => 4
+  // - Member 1 (index 1 -> 1x) captains Haaland (2x) => 2
+  // - Member 2 (index 2 -> 1x) has Haaland on BB bench (1x) => 1
+  // Total Home Haaland weight = 4 + 2 + 1 = 7
+  // Away team:
+  // - Member 0 (index 0 -> 2x) has Haaland regular starter (1x) => 2
+  // Net Reduced: Home Haaland *5
+  const squadsByEntry = new Map([
+    [
+      '101',
+      {
+        entryId: '101',
+        event: DEFAULT_FPL_EVENT,
+        activeChip: null,
+        eventPoints: 0,
+        totalPoints: null,
+        pointsOnBench: null,
+        rank: null,
+        startingXI: [mkPlayer(411, 'Haaland', 1, 'live', true, 2)],
+        bench: [],
+        updatedAt: '',
+      },
+    ],
+    [
+      '102',
+      {
+        entryId: '102',
+        event: DEFAULT_FPL_EVENT,
+        activeChip: null,
+        eventPoints: 0,
+        totalPoints: null,
+        pointsOnBench: null,
+        rank: null,
+        startingXI: [mkPlayer(411, 'Haaland', 1, 'live', true, 2)],
+        bench: [],
+        updatedAt: '',
+      },
+    ],
+    [
+      '103',
+      {
+        entryId: '103',
+        event: DEFAULT_FPL_EVENT,
+        activeChip: 'bboost',
+        eventPoints: 0,
+        totalPoints: null,
+        pointsOnBench: null,
+        rank: null,
+        startingXI: [],
+        bench: [mkPlayer(411, 'Haaland', 12, 'live', false, 1)],
+        updatedAt: '',
+      },
+    ],
+    [
+      '201',
+      {
+        entryId: '201',
+        event: DEFAULT_FPL_EVENT,
+        activeChip: null,
+        eventPoints: 0,
+        totalPoints: null,
+        pointsOnBench: null,
+        rank: null,
+        startingXI: [mkPlayer(411, 'Haaland', 1, 'live', false, 1)],
+        bench: [],
+        updatedAt: '',
+      },
+    ],
+  ]);
+
+  const buckets = aggregateTeamPlayerBucketsFromSquads(
+    [
+      { id: 'h1', teamName: 'اولاد زبانة', playerName: 'H1', playerId: '101', playerScore: 0 },
+      { id: 'h2', teamName: 'اولاد زبانة', playerName: 'H2', playerId: '102', playerScore: 0 },
+      { id: 'h3', teamName: 'اولاد زبانة', playerName: 'H3', playerId: '103', playerScore: 0 },
+      { id: 'a1', teamName: 'اولاد الدليل', playerName: 'A1', playerId: '201', playerScore: 0 },
+    ],
+    squadsByEntry,
+  );
+
+  assert.equal(getTeamPlayerBucketsForTeam(buckets, 'اولاد زبانة')?.live[0].count, 7);
+  assert.equal(getTeamPlayerBucketsForTeam(buckets, 'اولاد الدليل')?.live[0].count, 2);
+
+  const comparison = computeReducedPlayersBetweenTeams(
+    getTeamPlayerBucketsForTeam(buckets, 'اولاد زبانة'),
+    getTeamPlayerBucketsForTeam(buckets, 'اولاد الدليل'),
+  );
+  assert.deepEqual(
+    comparison.home.live.map((e) => e.displayLabel),
+    ['Haaland *5'],
+  );
+  assert.deepEqual(comparison.away.live, []);
+});
+
 
 
 
