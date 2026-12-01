@@ -952,13 +952,13 @@ function resolvePlayerSlotWeight(player, isTripleCaptain, hasPromotedViceCaptain
     if (mult === 0 && hasPromotedViceCaptain) {
       return 0;
     }
-    return isTripleCaptain || mult >= 3 ? 3 : 2;
-  }
-  if (mult >= 3) {
-    return 3;
-  }
-  if (mult === 2) {
+    if (isTripleCaptain || mult >= 3) {
+      return Math.max(3, mult);
+    }
     return 2;
+  }
+  if (mult > 1) {
+    return mult;
   }
   return 1;
 }
@@ -1231,7 +1231,7 @@ export async function aggregateAllTeamsPlayCounts({
     if (!rawTeam) {
       continue;
     }
-    const teamKey = rawTeam.toLowerCase();
+    const teamKey = rawTeam.replace(/\s+/g, ' ').toLowerCase();
     let group = teamEntryGroups.get(teamKey);
     if (!group) {
       group = { canonicalName: rawTeam, entryIds: [] };

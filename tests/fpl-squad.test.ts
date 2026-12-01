@@ -609,6 +609,37 @@ test('aggregateAllTeamsPlayCounts sums full effective weights (e.g. 4 + 2 + 1 = 
   assert.deepEqual(agg.playerBuckets['اولاد زبانة'].live, [
     { elementId: 200, webName: 'Haaland', count: 7 },
   ]);
+
+  // Triple Captain (3xc) on member[0] (2x) => 3 * 2 = 6; promoted vice-captain (2x) on member[1] (1x) => 2; zeroed captain => 0
+  const tcCaptain = {
+    activeChip: '3xc',
+    startingXI: [mk(200, 'Haaland', 1, 'live', true, 3)],
+    bench: [],
+  };
+  const promotedVc = {
+    activeChip: null,
+    startingXI: [
+      mk(100, 'Salah', 1, 'upcoming', true, 0),
+      { ...mk(300, 'Palmer', 2, 'upcoming', false, 2), isViceCaptain: true },
+    ],
+    bench: [],
+  };
+
+  const tcAgg = await aggregateAllTeamsPlayCounts({
+    players: [
+      { teamName: 'بني  مزاب', playerId: '801' },
+      { teamName: 'بني مزاب', playerId: '802' },
+    ],
+    event: 13,
+    squadLoader: async (id) => (id === '801' ? tcCaptain : id === '802' ? promotedVc : null),
+  });
+
+  assert.deepEqual(tcAgg.playerBuckets['بني  مزاب'].live, [
+    { elementId: 200, webName: 'Haaland', count: 6 },
+  ]);
+  assert.deepEqual(tcAgg.playerBuckets['بني  مزاب'].upcoming, [
+    { elementId: 300, webName: 'Palmer', count: 2 },
+  ]);
 });
 
 

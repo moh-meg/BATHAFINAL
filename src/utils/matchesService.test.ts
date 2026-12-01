@@ -1346,6 +1346,124 @@ test('reduced players calculation sums full effective weights (4 + 2 + 1 = 7) ac
   assert.deepEqual(comparison.away.live, []);
 });
 
+test('resolveMatchReducedPlayersData preserves TC 3x, promoted VC, BB bench, and index === 0 2x from /.netlify/functions/fpl-squad responses', async () => {
+  resetFplClientCachesForTests();
+
+  const mkApiPlayer = (
+    elementId: number,
+    webName: string,
+    position: number,
+    fixtureStatus: 'finished' | 'live' | 'upcoming',
+    options: { isCaptain?: boolean; isViceCaptain?: boolean; multiplier?: number } = {},
+  ) => ({
+    elementId,
+    code: null,
+    webName,
+    elementType: 4,
+    positionLabel: 'FWD',
+    teamShortName: 'MCI',
+    photoUrl: '',
+    position,
+    multiplier: options.multiplier ?? (position <= 11 ? 1 : 0),
+    isCaptain: Boolean(options.isCaptain),
+    isViceCaptain: Boolean(options.isViceCaptain),
+    fixtureStatus,
+    hasStarted: fixtureStatus !== 'upcoming',
+    minutes: fixtureStatus === 'upcoming' ? 0 : 45,
+    points: 0,
+  });
+
+  // Home[0] (index 0 -> 2x): TC 3xc on Haaland (3 * 2 = 6 live), Palmer upcoming starter (1 * 2 = 2), Saka bench (ignored, no BB)
+  const h0Payload = {
+    entryId: '301',
+    event: 13,
+    activeChip: '3xc',
+    eventPoints: 0,
+    startingXI: [
+      mkApiPlayer(411, 'Haaland', 1, 'live', { isCaptain: true, multiplier: 3 }),
+      mkApiPlayer(15, 'Palmer', 2, 'upcoming'),
+    ],
+    bench: [mkApiPlayer(154, 'Saka', 12, 'upcoming')],
+  };
+
+  // Home[1] (index 1 -> 1x): BB + promoted VC on Palmer (2 * 1 = 2 upcoming), Captain Salah 0 (0), Bench Haaland (1 * 1 = 1 live)
+  const h1Payload = {
+    entryId: '302',
+    event: 13,
+    activeChip: 'bboost',
+    eventPoints: 0,
+    startingXI: [
+      mkApiPlayer(100, 'Salah', 1, 'upcoming', { isCaptain: true, multiplier: 0 }),
+      mkApiPlayer(15, 'Palmer', 2, 'upcoming', { isViceCaptain: true, multiplier: 2 }),
+    ],
+    bench: [mkApiPlayer(411, 'Haaland', 12, 'live', { multiplier: 1 })],
+  };
+
+  // Away[0] (index 0 -> 2x): Haaland normal starter (1 * 2 = 2 live), Palmer normal starter (1 * 2 = 2 upcoming)
+  const a0Payload = {
+    entryId: '401',
+    event: 13,
+    activeChip: null,
+    eventPoints: 0,
+    startingXI: [
+      mkApiPlayer(411, 'Haaland', 1, 'live'),
+      mkApiPlayer(15, 'Palmer', 2, 'upcoming'),
+    ],
+    bench: [],
+  };
+
+  const payloads = new Map<string, unknown>([
+    ['301', h0Payload],
+    ['302', h1Payload],
+    ['401', a0Payload],
+  ]);
+
+  const resolved = await resolveMatchReducedPlayersData({
+    match: {
+      id: 'semi-tc',
+      stage: 'DEMI FINALE !!',
+      homeTeam: { id: 't1', name: 'اولاد زبانة', shortName: 'ZBN', primaryColor: '#FF3B30', secondaryColor: '#FFFFFF' },
+      awayTeam: { id: 't2', name: 'اولاد الدليل', shortName: 'DLL', primaryColor: '#0038C7', secondaryColor: '#FFFFFF' },
+      homeScore: 10,
+      awayScore: 15,
+      status: 'live',
+    },
+    players: [
+      { id: 'p1', teamName: 'اولاد زبانة', playerName: 'H0', playerId: '301', playerScore: 10 },
+      { id: 'p2', teamName: 'اولاد زبانة', playerName: 'H1', playerId: '302', playerScore: 5 },
+      { id: 'p3', teamName: 'اولاد الدليل', playerName: 'A0', playerId: '401', playerScore: 15 },
+    ],
+    event: 13,
+    fplSquadEndpoints: ['/.netlify/functions/fpl-squad'],
+    fetcher: async (url) => {
+      const id = new URL(url, 'http://localhost').searchParams.get('entryId') ?? '';
+      const data = payloads.get(id);
+      if (!data) return { ok: false, status: 404 };
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify(data),
+      };
+    },
+    enablePreviewFallback: false,
+  });
+
+  // Home live: Haaland = 6 + 1 = 7; Away live: Haaland = 2 => Home Haaland *5
+  assert.deepEqual(
+    resolved.comparison.home.live.map((e) => e.displayLabel),
+    ['Haaland *5'],
+  );
+  assert.deepEqual(resolved.comparison.away.live, []);
+  // Home upcoming: Palmer = 2 + 2 = 4 (Salah promoted out = 0, Saka non-BB bench ignored); Away upcoming: Palmer = 2 => Home Palmer *2
+  assert.deepEqual(
+    resolved.comparison.home.upcoming.map((e) => e.displayLabel),
+    ['Palmer *2'],
+  );
+  assert.deepEqual(resolved.comparison.away.upcoming, []);
+});
+
+
 
 
 

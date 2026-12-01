@@ -1498,13 +1498,13 @@ function resolvePlayerSlotWeightClient(
     if (mult === 0 && hasPromotedViceCaptain) {
       return 0;
     }
-    return isTripleCaptain || mult >= 3 ? 3 : 2;
-  }
-  if (mult >= 3) {
-    return 3;
-  }
-  if (mult === 2) {
+    if (isTripleCaptain || mult >= 3) {
+      return Math.max(3, mult);
+    }
     return 2;
+  }
+  if (mult > 1) {
+    return mult;
   }
   return 1;
 }
@@ -2879,10 +2879,10 @@ function areTeamBucketsConsistentWithCounts(
     (acc, item) => acc + (Number.isFinite(item.count) ? item.count : 0),
     0,
   );
-  if (counts.playing > 0 && liveSum === 0) {
+  if (counts.playing > 0 && liveSum !== counts.playing) {
     return false;
   }
-  if (counts.remaining > 0 && upcomingSum === 0) {
+  if (counts.remaining > 0 && upcomingSum !== counts.remaining) {
     return false;
   }
   return true;
