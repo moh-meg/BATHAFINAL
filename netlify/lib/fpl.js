@@ -1,6 +1,6 @@
 import { createTimedCache } from './oneDrive.js';
 
-export const DEFAULT_FPL_EVENT = 13;
+export const DEFAULT_FPL_EVENT = 15;
 export const FPL_SQUAD_CACHE_TTL_MS = 90_000;
 export const FPL_BOOTSTRAP_CACHE_TTL_MS = 10 * 60 * 1000;
 export const FPL_SQUAD_CACHE_CONTROL =

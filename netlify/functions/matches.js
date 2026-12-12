@@ -43,6 +43,14 @@ function buildTeamInfo(name, fallbackId) {
   };
 }
 
+function resolveMatchStage(rawStage, matchIndex) {
+  const cleaned = typeof rawStage === 'string' ? rawStage.trim() : '';
+  if (cleaned && !/^demi[\s_-]*finale?\s*!*$/i.test(cleaned)) {
+    return cleaned.toUpperCase();
+  }
+  return matchIndex === 1 ? '3RD PLACE MATCH' : 'FINAL!!';
+}
+
 export function parseExcelRowsToMatches(rows) {
   if (!Array.isArray(rows) || rows.length <= 1) {
     return [];
@@ -65,7 +73,7 @@ export function parseExcelRowsToMatches(rows) {
       continue;
     }
 
-    const stage = stageCell ? stageCell.toUpperCase() : 'DEMI FINALE !!';
+    const stage = resolveMatchStage(stageCell, matches.length);
     const hasScores = homeScore !== null && awayScore !== null;
 
     matches.push({

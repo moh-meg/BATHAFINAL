@@ -53,7 +53,7 @@ test('resolveOneDriveDownloadUrl rejects non-HTTPS and untrusted hosts', () => {
   assert.throws(() => resolveOneDriveDownloadUrl('https://evil.example.com/file.xlsx'));
 });
 
-test('parseExcelRowsToMatches parses Row 2+, trims names, keeps 0 scores, skips empty rows', () => {
+test('parseExcelRowsToMatches parses Row 2+, trims names, keeps 0 scores, skips empty rows, and maps stage headers', () => {
   const rows = [
     ['team 1', 'score 1', 'score 2', 'team 2', 'stage'],
     ['اولاد زبانة ', 0, 0, 'اولاد الدليل'],
@@ -68,7 +68,7 @@ test('parseExcelRowsToMatches parses Row 2+, trims names, keeps 0 scores, skips 
   assert.equal(matches[0].awayTeam.name, 'اولاد الدليل');
   assert.equal(matches[0].homeScore, 0);
   assert.equal(matches[0].awayScore, 0);
-  assert.equal(matches[0].stage, 'DEMI FINALE !!');
+  assert.equal(matches[0].stage, 'FINAL!!');
   assert.equal(
     matches[0].homeTeam.logoUrl,
     `/logos/${encodeURIComponent('اولاد زبانة')}.png`,
@@ -79,6 +79,14 @@ test('parseExcelRowsToMatches parses Row 2+, trims names, keeps 0 scores, skips 
   assert.equal(matches[1].homeScore, null);
   assert.equal(matches[1].awayScore, null);
   assert.equal(matches[1].stage, 'QUART DE FINALE');
+
+  const finalAndThirdMatches = parseExcelRowsToMatches([
+    ['team 1', 'score 1', 'score 2', 'team 2', 'stage'],
+    ['اولاد زبانة', 49, 31, 'بني مزاب', 'DEMI FINAL!!'],
+    ['اولاد الزيبان', 50, 51, 'اولاد الدليل', 'DEMI FINALE !!'],
+  ]);
+  assert.equal(finalAndThirdMatches[0].stage, 'FINAL!!');
+  assert.equal(finalAndThirdMatches[1].stage, '3RD PLACE MATCH');
 });
 
 test('getMatchesWithCache caches for 90s and coalesces concurrent requests', async () => {

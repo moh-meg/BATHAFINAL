@@ -39,7 +39,7 @@ export const DEFAULT_TEAM_COUNTS_ENDPOINTS = [
   '/api/team-counts',
 ] as const;
 
-export const DEFAULT_FPL_EVENT = 13;
+export const DEFAULT_FPL_EVENT = 15;
 
 export const DEFAULT_ONEDRIVE_DOWNLOAD_URLS = [
   'https://onedrive.live.com/personal/13310541d7ff2949/_layouts/15/download.aspx?share=IQCa819eDxX5RJBkUo6rcRrNAbXaYV5W9B98WTnFZfSSsew',
@@ -56,8 +56,8 @@ export function resolveTeamLogoUrl(teamName: string): string {
 
 export const DEFAULT_MATCHES: MatchItem[] = [
   {
-    id: 'semi-final-1',
-    stage: 'DEMI FINALE !!',
+    id: 'final-match-1',
+    stage: 'FINAL!!',
     homeTeam: {
       id: 'oulad-zabana',
       name: 'اولاد زبانة',
@@ -79,8 +79,8 @@ export const DEFAULT_MATCHES: MatchItem[] = [
     status: 'upcoming',
   },
   {
-    id: 'semi-final-2',
-    stage: 'DEMI FINALE !!',
+    id: 'third-place-match-2',
+    stage: '3RD PLACE MATCH',
     homeTeam: {
       id: 'oulad-zeiban',
       name: 'اولاد الزيبان',
@@ -195,6 +195,14 @@ function normalizeStatus(
   return 'upcoming';
 }
 
+function resolveMatchStageClient(rawStage: unknown, matchIndex: number): string {
+  const cleaned = typeof rawStage === 'string' ? rawStage.trim() : '';
+  if (cleaned && !/^demi[\s_-]*finale?\s*!*$/i.test(cleaned)) {
+    return cleaned.toUpperCase();
+  }
+  return matchIndex === 1 ? '3RD PLACE MATCH' : 'FINAL!!';
+}
+
 export function normalizeMatchesResponse(raw: unknown): MatchItem[] | null {
   const list = Array.isArray(raw)
     ? raw
@@ -225,10 +233,7 @@ export function normalizeMatchesResponse(raw: unknown): MatchItem[] | null {
 
     normalized.push({
       id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `match-${i + 1}`,
-      stage:
-        typeof item.stage === 'string' && item.stage.trim()
-          ? item.stage.trim().toUpperCase()
-          : 'DEMI FINALE !!',
+      stage: resolveMatchStageClient(item.stage, normalized.length),
       homeTeam,
       awayTeam,
       homeScore,
@@ -274,7 +279,7 @@ export function parseWorkbookRows(rows: unknown[][]): MatchItem[] {
 
     matches.push({
       id: `match-${rowIndex}`,
-      stage: stageCell ? stageCell.toUpperCase() : 'DEMI FINALE !!',
+      stage: resolveMatchStageClient(stageCell, matches.length),
       homeTeam: {
         id: `home-${rowIndex}`,
         name: homeName,
@@ -2061,7 +2066,7 @@ const PREVIEW_SAMPLE_ENTRY_122_PICKS = {
   active_chip: null,
   automatic_subs: [],
   entry_history: {
-    event: 13,
+    event: 15,
     points: 0,
     total_points: 712,
     rank: 145820,

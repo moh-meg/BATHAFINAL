@@ -34,8 +34,8 @@ test('validateEntryId accepts numeric manager IDs and rejects invalid inputs', (
   assert.equal(validateEntryId('123abc'), null);
   assert.equal(validateEntryId('../admin'), null);
   assert.equal(validateEntryId('https://evil.test'), null);
-  assert.equal(validateEventId(undefined), 13);
-  assert.equal(validateEventId('13'), 13);
+  assert.equal(validateEventId(undefined), 15);
+  assert.equal(validateEventId('15'), 15);
   assert.equal(validateEventId('39'), null);
 });
 
@@ -94,7 +94,7 @@ test('buildPlayerPhotoCandidates and resolvePlayerPhotoUrl prioritize local /cus
   assert.equal(resolvePlayerPhotoUrl(null, ''), '');
 });
 
-test('assembleFplSquad maps picks + bootstrap-static + live GW13 player points while keeping eventPoints from Excel', () => {
+test('assembleFplSquad maps picks + bootstrap-static + live GW15 player points while keeping eventPoints from Excel', () => {
   const bootstrapMaps = buildBootstrapMaps({
     teams: [
       { id: 1, code: 3, short_name: 'ARS', name: 'Arsenal' },
@@ -120,7 +120,7 @@ test('assembleFplSquad maps picks + bootstrap-static + live GW13 player points w
 
   const squad = assembleFplSquad({
     entryId: '2249544',
-    event: 13,
+    event: 15,
     bootstrapMaps,
     livePointsMap,
     excelEventPoints: 41,
@@ -138,7 +138,7 @@ test('assembleFplSquad maps picks + bootstrap-static + live GW13 player points w
   });
 
   assert.equal(squad.entryId, '2249544');
-  assert.equal(squad.event, 13);
+  assert.equal(squad.event, 15);
   assert.equal(squad.activeChip, '3xc');
   // Header points strictly from Excel (41), not FPL entry_history.points (78)
   assert.equal(squad.eventPoints, 41);
@@ -208,7 +208,7 @@ test('getFplSquadWithCache caches per entryId for 90s and coalesces concurrent c
   resetFplCachesForTests();
   let calls = 0;
 
-  const loader = async (entryId: string, event: number = 13) => {
+  const loader = async (entryId: string, event: number = 15) => {
     calls += 1;
     await new Promise((r) => setTimeout(r, 10));
     return {
@@ -227,15 +227,15 @@ test('getFplSquadWithCache caches per entryId for 90s and coalesces concurrent c
 
   const now = 5_000_000;
   const [r1, r2] = await Promise.all([
-    getFplSquadWithCache('2249544', 13, now, loader),
-    getFplSquadWithCache('2249544', 13, now + 5, loader),
+    getFplSquadWithCache('2249544', 15, now, loader),
+    getFplSquadWithCache('2249544', 15, now + 5, loader),
   ]);
 
   assert.equal(calls, 1);
   assert.equal(r1.cacheState, 'MISS');
   assert.equal(r2.cacheState, 'MISS');
 
-  const r3 = await getFplSquadWithCache('2249544', 13, Date.now() + 20_000, loader);
+  const r3 = await getFplSquadWithCache('2249544', 15, Date.now() + 20_000, loader);
   assert.equal(calls, 1);
   assert.equal(r3.cacheState, 'HIT');
 });
@@ -247,7 +247,7 @@ test('handler returns 400 for invalid entryId without calling upstream', async (
   assert.equal(body.errorCode, 'INVALID_ENTRY_ID');
 });
 
-test('assembleFplSquad marks started/played players for points and unplayed players with GW13 opponent or BGW', () => {
+test('assembleFplSquad marks started/played players for points and unplayed players with GW15 opponent or BGW', () => {
   const bootstrapMaps = buildBootstrapMaps({
     teams: [
       { id: 1, code: 3, short_name: 'ARS', name: 'Arsenal' },
@@ -288,7 +288,7 @@ test('assembleFplSquad marks started/played players for points and unplayed play
 
   const squad = assembleFplSquad({
     entryId: '2249544',
-    event: 13,
+    event: 15,
     bootstrapMaps,
     liveStatsMap,
     teamFixtureLookup,
@@ -320,7 +320,7 @@ test('assembleFplSquad marks started/played players for points and unplayed play
   assert.equal(squad.startingXI[2].points, 2);
   assert.equal(squad.startingXI[2].opponentDisplay, 'CHE (A)');
   assert.equal(squad.startingXI[2].opponentTeamCode, 8);
-  // Bowen (WHU): no fixture in GW13 -> BGW
+  // Bowen (WHU): no fixture in GW15 -> BGW
   assert.equal(squad.bench[0].hasStarted, false);
   assert.equal(squad.bench[0].fixtureStatus, 'upcoming');
   assert.equal(squad.bench[0].opponentDisplay, 'BGW');
@@ -422,11 +422,11 @@ test('aggregateAllTeamsPlayCounts sums each manager squad counts (Captain 2x, TC
       { teamName: 'اولاد الدليل', playerId: '201' },
       { teamName: 'اولاد الدليل', playerId: '999999999' }, // missing/404 manager skipped cleanly
     ],
-    event: 13,
+    event: 15,
     squadLoader: async (entryId) => squads.get(entryId) ?? null,
   });
 
-  assert.equal(result.event, 13);
+  assert.equal(result.event, 15);
   // اولاد زبانة: member[0] (101: 12/6/4/2)*2 = 24/12/8/4 + member[1] (102: 13/5/3/5)*1 = 37/17/11/9
   assert.deepEqual(result.teams['اولاد زبانة'], {
     total: 37,
@@ -456,13 +456,13 @@ test('aggregateAllTeamsPlayCounts sums each manager squad counts (Captain 2x, TC
 
   resetTeamCountsCacheForTests();
   let calls = 0;
-  const first = await getTeamCountsWithCache(13, 1_000_000, async () => {
+  const first = await getTeamCountsWithCache(15, 1_000_000, async () => {
     calls += 1;
-    return { event: 13, teams: result.teams, updatedAt: 'now' };
+    return { event: 15, teams: result.teams, updatedAt: 'now' };
   });
-  const second = await getTeamCountsWithCache(13, Date.now() + 5_000, async () => {
+  const second = await getTeamCountsWithCache(15, Date.now() + 5_000, async () => {
     calls += 1;
-    return { event: 13, teams: result.teams, updatedAt: 'now' };
+    return { event: 15, teams: result.teams, updatedAt: 'now' };
   });
   assert.equal(calls, 1);
   assert.equal(first.cacheState, 'MISS');
@@ -537,7 +537,7 @@ test('accumulateSquadPlayerBuckets and aggregateAllTeamsPlayCounts build per-tea
       { teamName: 'اولاد زبانة', playerId: '502' },
       { teamName: 'اولاد الدليل', playerId: '601' },
     ],
-    event: 13,
+    event: 15,
     squadLoader: async (id) => squads.get(id) ?? null,
   });
 
@@ -602,7 +602,7 @@ test('aggregateAllTeamsPlayCounts sums full effective weights (e.g. 4 + 2 + 1 = 
       { teamName: 'اولاد زبانة', playerId: '702' },
       { teamName: 'اولاد زبانة', playerId: '703' },
     ],
-    event: 13,
+    event: 15,
     squadLoader: async (id) => squads.get(id) ?? null,
   });
 
@@ -630,7 +630,7 @@ test('aggregateAllTeamsPlayCounts sums full effective weights (e.g. 4 + 2 + 1 = 
       { teamName: 'بني  مزاب', playerId: '801' },
       { teamName: 'بني مزاب', playerId: '802' },
     ],
-    event: 13,
+    event: 15,
     squadLoader: async (id) => (id === '801' ? tcCaptain : id === '802' ? promotedVc : null),
   });
 

@@ -70,7 +70,9 @@ test('formatMatchScore formats numeric scores including 0 and defaults upcoming 
   assert.equal(formatMatchScore(undefined, 1), '-');
 });
 
-test('DEFAULT_MATCHES include /logos/ asset paths', () => {
+test('DEFAULT_MATCHES include /logos/ asset paths and FINAL!! / 3RD PLACE MATCH headers', () => {
+  assert.equal(DEFAULT_MATCHES[0].stage, 'FINAL!!');
+  assert.equal(DEFAULT_MATCHES[1].stage, '3RD PLACE MATCH');
   for (const match of DEFAULT_MATCHES) {
     assert.ok(match.homeTeam.logoUrl?.startsWith('/logos/'));
     assert.ok(match.awayTeam.logoUrl?.startsWith('/logos/'));
@@ -112,15 +114,37 @@ test('normalizeMatchesResponse accepts both array and { matches } payloads', () 
 
   assert.equal(normalizeMatchesResponse({ matches: [] }), null);
   assert.equal(normalizeMatchesResponse('invalid'), null);
+
+  const normalizedReplaced = normalizeMatchesResponse({
+    matches: [
+      {
+        id: 'm1',
+        stage: 'DEMI FINALE !!',
+        homeTeam: { id: 'a', name: 'اولاد زبانة', shortName: 'ZBN' },
+        awayTeam: { id: 'b', name: 'بني مزاب', shortName: 'MZB' },
+      },
+      {
+        id: 'm2',
+        stage: 'DEMI FINAL!!',
+        homeTeam: { id: 'c', name: 'اولاد الزيبان', shortName: 'ZIB' },
+        awayTeam: { id: 'd', name: 'اولاد الدليل', shortName: 'DLL' },
+      },
+    ],
+  });
+  assert.equal(normalizedReplaced?.[0].stage, 'FINAL!!');
+  assert.equal(normalizedReplaced?.[1].stage, '3RD PLACE MATCH');
 });
 
-test('parseWorkbookRows and hasPkZipSignature handle real Excel buffers and 0 scores', () => {
+test('parseWorkbookRows and hasPkZipSignature handle real Excel buffers, 0 scores, and match headers', () => {
   const rows = [
     ['team 1', 'score 1', 'score 2', 'team 2'],
     ['اولاد زبانة ', 2, 0, 'اولاد الدليل'],
+    ['اولاد الزيبان ', 1, 1, 'بني مزاب'],
   ];
   const parsed = parseWorkbookRows(rows);
-  assert.equal(parsed.length, 1);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].stage, 'FINAL!!');
+  assert.equal(parsed[1].stage, '3RD PLACE MATCH');
   assert.equal(formatMatchScore(parsed[0].homeScore, parsed[0].awayScore), '2 - 0');
 
   assert.equal(hasPkZipSignature(new Uint8Array([0x50, 0x4b, 0x03, 0x04])), true);
@@ -318,8 +342,8 @@ test('isValidFplEntryId, buildFplPlayerPhotoCandidates, and assembleFplSquadClie
   );
 
   assert.ok(squad);
-  assert.equal(DEFAULT_FPL_EVENT, 13);
-  assert.equal(squad.event, 13);
+  assert.equal(DEFAULT_FPL_EVENT, 15);
+  assert.equal(squad.event, 15);
   assert.equal(squad.eventPoints, 32);
   assert.equal(squad.startingXI.length, 1);
   assert.equal(squad.bench.length, 2);
@@ -450,7 +474,7 @@ test('resolveExcelManagerPoints and applyExcelPointsToSquad strictly use Excel d
   );
 });
 
-test('fetchFplSquadData calls /event/13/picks/ and /event/13/live/ for player cards while header points stay strictly from Excel', async () => {
+test('fetchFplSquadData calls /event/15/picks/ and /event/15/live/ for player cards while header points stay strictly from Excel', async () => {
   resetFplClientCachesForTests();
 
   const invalid = await fetchFplSquadData('-');
@@ -471,7 +495,7 @@ test('fetchFplSquadData calls /event/13/picks/ and /event/13/live/ for player ca
           text: async () => '<html>404</html>',
         };
       }
-      if (url.includes('/entry/2249544/event/13/picks/')) {
+      if (url.includes('/entry/2249544/event/15/picks/')) {
         return {
           ok: true,
           status: 200,
@@ -501,7 +525,7 @@ test('fetchFplSquadData calls /event/13/picks/ and /event/13/live/ for player ca
             }),
         };
       }
-      if (url.includes('/event/13/live/')) {
+      if (url.includes('/event/15/live/')) {
         calledLiveEndpoint = true;
         return {
           ok: true,
@@ -533,10 +557,10 @@ test('fetchFplSquadData calls /event/13/picks/ and /event/13/live/ for player ca
   assert.equal(calledLiveEndpoint, true);
   assert.equal(directResult.source, 'direct');
   assert.ok(directResult.squad);
-  assert.equal(directResult.squad.event, 13);
+  assert.equal(directResult.squad.event, 15);
   // Header points strictly reflect Excel (0), NOT FPL entry_history.points (49)
   assert.equal(directResult.squad.eventPoints, 0);
-  // Individual player cards use FPL event/13/live/ points
+  // Individual player cards use FPL event/15/live/ points
   assert.equal(directResult.squad.startingXI.length, 2);
   assert.equal(directResult.squad.startingXI[0].points, 6);
   assert.equal(directResult.squad.startingXI[1].webName, 'Saka');
@@ -544,7 +568,7 @@ test('fetchFplSquadData calls /event/13/picks/ and /event/13/live/ for player ca
   assert.equal(directResult.squad.startingXI[1].points, 18);
 });
 
-test('fetchFplSquadData falls back to entry 122 preview squad for GW13 with Excel header points and FPL live player points', async () => {
+test('fetchFplSquadData falls back to entry 122 preview squad for GW15 with Excel header points and FPL live player points', async () => {
   resetFplClientCachesForTests();
 
   const previewResult = await fetchFplSquadData(
@@ -567,9 +591,9 @@ test('fetchFplSquadData falls back to entry 122 preview squad for GW13 with Exce
   );
 
   assert.equal(previewResult.source, 'preview-fallback');
-  assert.ok(previewResult.previewNotice?.includes('الجولة 13'));
+  assert.ok(previewResult.previewNotice?.includes('الجولة 15'));
   assert.ok(previewResult.squad);
-  assert.equal(previewResult.squad.event, 13);
+  assert.equal(previewResult.squad.event, 15);
   assert.equal(previewResult.squad.eventPoints, 27);
   assert.equal(previewResult.squad.startingXI.length, 11);
   assert.equal(previewResult.squad.bench.length, 4);
@@ -620,7 +644,7 @@ test('fetchFplSquadData falls back to entry 122 preview squad for GW13 with Exce
   assert.equal(withMissingExcel.startingXI.find((p) => p.elementId === 411)?.points, 12);
 });
 
-test('fetchFplSquadData resolves GW13 opponents with (H)/(A) + badge codes for unplayed players and points for started/played players', async () => {
+test('fetchFplSquadData resolves GW15 opponents with (H)/(A) + badge codes for unplayed players and points for started/played players', async () => {
   resetFplClientCachesForTests();
 
   const rawBootstrap = {
@@ -646,7 +670,7 @@ test('fetchFplSquadData resolves GW13 opponents with (H)/(A) + badge codes for u
       if (url.startsWith('/api/fpl-squad')) {
         return { ok: false, status: 404 };
       }
-      if (url.includes('/entry/2249544/event/13/picks/')) {
+      if (url.includes('/entry/2249544/event/15/picks/')) {
         return {
           ok: true,
           status: 200,
@@ -670,7 +694,7 @@ test('fetchFplSquadData resolves GW13 opponents with (H)/(A) + badge codes for u
           text: async () => JSON.stringify(rawBootstrap),
         };
       }
-      if (url.includes('/event/13/live/')) {
+      if (url.includes('/event/15/live/')) {
         return {
           ok: true,
           status: 200,
@@ -686,7 +710,7 @@ test('fetchFplSquadData resolves GW13 opponents with (H)/(A) + badge codes for u
             }),
         };
       }
-      if (url.includes('/fixtures/?event=13')) {
+      if (url.includes('/fixtures/?event=15')) {
         return {
           ok: true,
           status: 200,
@@ -733,7 +757,7 @@ test('fetchFplSquadData resolves GW13 opponents with (H)/(A) + badge codes for u
   // Salah (LIV): minutes=90 > 0 -> hasStarted=true, shows 8 pts
   assert.equal(result.squad.startingXI[2].hasStarted, true);
   assert.equal(result.squad.startingXI[2].points, 8);
-  // Bowen (WHU): no GW13 fixture -> hasStarted=false, shows 'BGW'
+  // Bowen (WHU): no GW15 fixture -> hasStarted=false, shows 'BGW'
   assert.equal(result.squad.bench[0].hasStarted, false);
   assert.equal(result.squad.bench[0].opponentDisplay, 'BGW');
 
@@ -804,7 +828,7 @@ test('computeSquadPlayCounts accounts for captain, Triple Captain (3xc -> 13), a
   assert.deepEqual(
     computeSquadPlayCounts({
       entryId: '1',
-      event: 13,
+      event: 15,
       activeChip: null,
       eventPoints: 0,
       totalPoints: null,
@@ -821,7 +845,7 @@ test('computeSquadPlayCounts accounts for captain, Triple Captain (3xc -> 13), a
   assert.deepEqual(
     computeSquadPlayCounts({
       entryId: '1',
-      event: 13,
+      event: 15,
       activeChip: '3xc',
       eventPoints: 0,
       totalPoints: null,
@@ -838,7 +862,7 @@ test('computeSquadPlayCounts accounts for captain, Triple Captain (3xc -> 13), a
   assert.deepEqual(
     computeSquadPlayCounts({
       entryId: '1',
-      event: 13,
+      event: 15,
       activeChip: 'bboost',
       eventPoints: 0,
       totalPoints: null,
@@ -855,7 +879,7 @@ test('computeSquadPlayCounts accounts for captain, Triple Captain (3xc -> 13), a
   assert.deepEqual(
     computeSquadPlayCounts({
       entryId: '1',
-      event: 13,
+      event: 15,
       activeChip: 'bb',
       eventPoints: 0,
       totalPoints: null,
@@ -882,14 +906,14 @@ test('aggregateTeamCountsFromSquads and fetchTeamCountsData aggregate counts per
     DEFAULT_FPL_EVENT,
     ['/.netlify/functions/team-counts'],
     async (url) => {
-      assert.equal(url, '/.netlify/functions/team-counts?event=13');
+      assert.equal(url, '/.netlify/functions/team-counts?event=15');
       return {
         ok: true,
         status: 200,
         headers: { get: () => 'application/json' },
         text: async () =>
           JSON.stringify({
-            event: 13,
+            event: 15,
             teams: {
               'اولاد زبانة': { total: 25, played: 11, playing: 7, remaining: 7 },
               'اولاد الدليل': { total: 16, played: 10, playing: 2, remaining: 4 },
@@ -1025,7 +1049,7 @@ test('computeReducedPlayersBetweenTeams and playerBuckets helpers reduce live an
       '101',
       {
         entryId: '101',
-        event: 13,
+        event: 15,
         activeChip: 'bboost',
         eventPoints: 0,
         totalPoints: null,
@@ -1070,7 +1094,7 @@ test('computeReducedPlayersBetweenTeams and playerBuckets helpers reduce live an
 
   const apiResult = await fetchTeamCountsData(
     [{ id: 'p1', teamName: 'اولاد زبانة', playerName: 'Cap', playerId: '101', playerScore: 10 }],
-    13,
+    15,
     ['/.netlify/functions/team-counts'],
     async () => ({
       ok: true,
@@ -1078,7 +1102,7 @@ test('computeReducedPlayersBetweenTeams and playerBuckets helpers reduce live an
       headers: { get: () => 'application/json' },
       text: async () =>
         JSON.stringify({
-          event: 13,
+          event: 15,
           teams: { 'اولاد زبانة': { total: 24, played: 10, playing: 8, remaining: 6 } },
           playerBuckets: {
             'اولاد زبانة': {
@@ -1138,7 +1162,7 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
 
   const alreadyLoadedHome0 = {
     entryId: '1001',
-    event: 13,
+    event: 15,
     activeChip: null,
     eventPoints: 10,
     totalPoints: null,
@@ -1154,7 +1178,7 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
 
   const fetchedAway0 = {
     entryId: '2001',
-    event: 13,
+    event: 15,
     activeChip: 'bboost',
     eventPoints: 15,
     totalPoints: null,
@@ -1172,7 +1196,7 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
   const resolved = await resolveMatchReducedPlayersData({
     match: {
       id: 'semi-1',
-      stage: 'DEMI FINALE !!',
+      stage: 'FINAL!!',
       homeTeam: { id: 't1', name: 'اولاد زبانة', shortName: 'ZBN', primaryColor: '#FF3B30', secondaryColor: '#FFFFFF' },
       awayTeam: { id: 't2', name: 'اولاد الدليل', shortName: 'DLL', primaryColor: '#0038C7', secondaryColor: '#FFFFFF' },
       homeScore: 10,
@@ -1183,7 +1207,7 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
       { id: 'p1', teamName: 'اولاد زبانة', playerName: 'Cap A', playerId: '1001', playerScore: 10 },
       { id: 'p2', teamName: 'اولاد الدليل', playerName: 'Cap B', playerId: '2001', playerScore: 15 },
     ],
-    event: 13,
+    event: 15,
     existingSquadsByEntryId: new Map([['1001', alreadyLoadedHome0]]),
     // Simulate stale server team-counts with empty playerBuckets
     existingTeamCounts: {
@@ -1209,7 +1233,7 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
   });
 
   // Should NOT refetch already-loaded 1001, ONLY fetch missing 2001
-  assert.deepEqual(fetchedUrls, ['/.netlify/functions/fpl-squad?entryId=2001&event=13']);
+  assert.deepEqual(fetchedUrls, ['/.netlify/functions/fpl-squad?entryId=2001&event=15']);
   assert.equal(resolved.resolvedRealSquadCount, 2);
   // Home (1001 captain 2x): Haaland = 2*2 = 4 live, Palmer = 1*2 = 2 upcoming (Watkins ignored, no BB)
   // Away (2001 captain 2x + BB): Haaland = 1*2 = 2 live, Saka = 1*2 = 2 live, Palmer (BB bench) = 1*2 = 2 upcoming
@@ -1376,7 +1400,7 @@ test('resolveMatchReducedPlayersData preserves TC 3x, promoted VC, BB bench, and
   // Home[0] (index 0 -> 2x): TC 3xc on Haaland (3 * 2 = 6 live), Palmer upcoming starter (1 * 2 = 2), Saka bench (ignored, no BB)
   const h0Payload = {
     entryId: '301',
-    event: 13,
+    event: 15,
     activeChip: '3xc',
     eventPoints: 0,
     startingXI: [
@@ -1389,7 +1413,7 @@ test('resolveMatchReducedPlayersData preserves TC 3x, promoted VC, BB bench, and
   // Home[1] (index 1 -> 1x): BB + promoted VC on Palmer (2 * 1 = 2 upcoming), Captain Salah 0 (0), Bench Haaland (1 * 1 = 1 live)
   const h1Payload = {
     entryId: '302',
-    event: 13,
+    event: 15,
     activeChip: 'bboost',
     eventPoints: 0,
     startingXI: [
@@ -1402,7 +1426,7 @@ test('resolveMatchReducedPlayersData preserves TC 3x, promoted VC, BB bench, and
   // Away[0] (index 0 -> 2x): Haaland normal starter (1 * 2 = 2 live), Palmer normal starter (1 * 2 = 2 upcoming)
   const a0Payload = {
     entryId: '401',
-    event: 13,
+    event: 15,
     activeChip: null,
     eventPoints: 0,
     startingXI: [
@@ -1421,7 +1445,7 @@ test('resolveMatchReducedPlayersData preserves TC 3x, promoted VC, BB bench, and
   const resolved = await resolveMatchReducedPlayersData({
     match: {
       id: 'semi-tc',
-      stage: 'DEMI FINALE !!',
+      stage: 'FINAL!!',
       homeTeam: { id: 't1', name: 'اولاد زبانة', shortName: 'ZBN', primaryColor: '#FF3B30', secondaryColor: '#FFFFFF' },
       awayTeam: { id: 't2', name: 'اولاد الدليل', shortName: 'DLL', primaryColor: '#0038C7', secondaryColor: '#FFFFFF' },
       homeScore: 10,
@@ -1433,7 +1457,7 @@ test('resolveMatchReducedPlayersData preserves TC 3x, promoted VC, BB bench, and
       { id: 'p2', teamName: 'اولاد زبانة', playerName: 'H1', playerId: '302', playerScore: 5 },
       { id: 'p3', teamName: 'اولاد الدليل', playerName: 'A0', playerId: '401', playerScore: 15 },
     ],
-    event: 13,
+    event: 15,
     fplSquadEndpoints: ['/.netlify/functions/fpl-squad'],
     fetcher: async (url) => {
       const id = new URL(url, 'http://localhost').searchParams.get('entryId') ?? '';
