@@ -157,3 +157,26 @@ export interface FplSquadFetchResult {
   previewNotice?: string;
 }
 
+export interface StandingEntry {
+  groupe: string;
+  rank: number;
+  team: string;
+  logoUrl?: string;
+  points: number;
+  total: number;
+}
+
+export interface StandingGroup {
+  groupe: string;
+  label: string;
+  entries: StandingEntry[];
+}
+
+export interface StandingsFetchResult {
+  groups: StandingGroup[];
+  hasSheet: boolean;
+  source: 'api' | 'empty' | 'error';
+  updatedAt: string;
+}
+
+

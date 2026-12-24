@@ -184,6 +184,19 @@ export function readFirstSheetRows(buffer) {
   return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
 }
 
+export function readSheetRowsByName(buffer, targetSheetName) {
+  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  const normalizedTarget = cleanCellString(targetSheetName).toLowerCase();
+  const matchedName = workbook.SheetNames.find(
+    (name) => cleanCellString(name).toLowerCase() === normalizedTarget,
+  );
+  if (!matchedName) {
+    return null;
+  }
+  const sheet = workbook.Sheets[matchedName];
+  return XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null });
+}
+
 export function cleanCellString(value) {
   if (value === null || value === undefined) {
     return '';

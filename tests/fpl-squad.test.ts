@@ -427,23 +427,22 @@ test('aggregateAllTeamsPlayCounts sums each manager squad counts (Captain 2x, TC
   });
 
   assert.equal(result.event, 15);
-  // اولاد زبانة: member[0] (101: 12/6/4/2)*2 = 24/12/8/4 + member[1] (102: 13/5/3/5)*1 = 37/17/11/9
+  // اولاد زبانة: member[0] (101: 12/6/4/2)*1 + member[1] (102: 13/5/3/5)*1 = 25/11/7/7
   assert.deepEqual(result.teams['اولاد زبانة'], {
-    total: 37,
-    played: 17,
-    playing: 11,
-    remaining: 9,
+    total: 25,
+    played: 11,
+    playing: 7,
+    remaining: 7,
   });
-  // اولاد الدليل: member[0] (201: 16/10/2/4)*2 = 32/20/4/8
+  // اولاد الدليل: member[0] (201: 16/10/2/4)*1 = 16/10/2/4
   assert.deepEqual(result.teams['اولاد الدليل'], {
-    total: 32,
-    played: 20,
-    playing: 4,
-    remaining: 8,
+    total: 16,
+    played: 10,
+    playing: 2,
+    remaining: 4,
   });
   assert.deepEqual(
     sumSquadPlayCountsList([
-      computeSquadPlayCounts(squads.get('101') as never),
       computeSquadPlayCounts(squads.get('101') as never),
       computeSquadPlayCounts(squads.get('102') as never),
     ]),
@@ -541,22 +540,22 @@ test('accumulateSquadPlayerBuckets and aggregateAllTeamsPlayCounts build per-tea
     squadLoader: async (id) => squads.get(id) ?? null,
   });
 
-  // Team A live: Haaland = 4 + 1 = 5, Saka = 1 (from BB bench); upcoming: Palmer = 2 + 3 = 5
+  // Team A live: Haaland = 2 (C) + 1 = 3, Saka = 1 (from BB bench); upcoming: Palmer = 1 + 3 (TC) = 4
   assert.deepEqual(agg.playerBuckets['اولاد زبانة'].live, [
-    { elementId: 200, webName: 'Haaland', count: 5 },
+    { elementId: 200, webName: 'Haaland', count: 3 },
     { elementId: 400, webName: 'Saka', count: 1 },
   ]);
   assert.deepEqual(agg.playerBuckets['اولاد زبانة'].upcoming, [
-    { elementId: 300, webName: 'Palmer', count: 5 },
+    { elementId: 300, webName: 'Palmer', count: 4 },
   ]);
 
-  // Team B live: Haaland = 2, Saka = 2; upcoming: Palmer = 2
+  // Team B live: Haaland = 1, Saka = 1; upcoming: Palmer = 1
   assert.deepEqual(agg.playerBuckets['اولاد الدليل'].live, [
-    { elementId: 200, webName: 'Haaland', count: 2 },
-    { elementId: 400, webName: 'Saka', count: 2 },
+    { elementId: 200, webName: 'Haaland', count: 1 },
+    { elementId: 400, webName: 'Saka', count: 1 },
   ]);
   assert.deepEqual(agg.playerBuckets['اولاد الدليل'].upcoming, [
-    { elementId: 300, webName: 'Palmer', count: 2 },
+    { elementId: 300, webName: 'Palmer', count: 1 },
   ]);
 
   assert.equal(resolveBucketPlayerIdentity({ element: 15, web_name: 'Palmer' }).key, '15');
@@ -564,7 +563,7 @@ test('accumulateSquadPlayerBuckets and aggregateAllTeamsPlayCounts build per-tea
   assert.equal(resolveBucketPlayerIdentity({ web_name: 'Gvardiól' }).key, 'name:gvardiol');
 });
 
-test('aggregateAllTeamsPlayCounts sums full effective weights (e.g. 4 + 2 + 1 = 7) across occurrences', async () => {
+test('aggregateAllTeamsPlayCounts sums individual FPL multipliers (C 2x, TC 3x, promoted VC 2x, BB bench) with equal 1x member weight', async () => {
   const mk = (
     elementId: number,
     webName: string,
@@ -582,10 +581,10 @@ test('aggregateAllTeamsPlayCounts sums full effective weights (e.g. 4 + 2 + 1 = 
     hasStarted: fixtureStatus !== 'upcoming',
   });
 
-  // Member 0 (index 0 -> 2x) has Haaland as FPL captain (2x) => 2 * 2 = 4
-  // Member 1 (index 1 -> 1x) has Haaland as FPL captain (2x) => 2 * 1 = 2
-  // Member 2 (index 2 -> 1x) has Haaland on BB bench (1x) => 1 * 1 = 1
-  // Total weight = 4 + 2 + 1 = 7
+  // Member 0 (1x) has Haaland as FPL captain (2x) => 2
+  // Member 1 (1x) has Haaland as FPL captain (2x) => 2
+  // Member 2 (1x) has Haaland on BB bench (1x) => 1
+  // Total weight = 2 + 2 + 1 = 5
   const m0 = { activeChip: null, startingXI: [mk(200, 'Haaland', 1, 'live', true, 2)], bench: [] };
   const m1 = { activeChip: null, startingXI: [mk(200, 'Haaland', 1, 'live', true, 2)], bench: [] };
   const m2 = { activeChip: 'bboost', startingXI: [], bench: [mk(200, 'Haaland', 12, 'live', false, 1)] };
@@ -607,10 +606,10 @@ test('aggregateAllTeamsPlayCounts sums full effective weights (e.g. 4 + 2 + 1 = 
   });
 
   assert.deepEqual(agg.playerBuckets['اولاد زبانة'].live, [
-    { elementId: 200, webName: 'Haaland', count: 7 },
+    { elementId: 200, webName: 'Haaland', count: 5 },
   ]);
 
-  // Triple Captain (3xc) on member[0] (2x) => 3 * 2 = 6; promoted vice-captain (2x) on member[1] (1x) => 2; zeroed captain => 0
+  // Triple Captain (3xc) on member[0] (1x) => 3; promoted vice-captain (2x) on member[1] (1x) => 2; zeroed captain => 0
   const tcCaptain = {
     activeChip: '3xc',
     startingXI: [mk(200, 'Haaland', 1, 'live', true, 3)],
@@ -635,7 +634,7 @@ test('aggregateAllTeamsPlayCounts sums full effective weights (e.g. 4 + 2 + 1 = 
   });
 
   assert.deepEqual(tcAgg.playerBuckets['بني  مزاب'].live, [
-    { elementId: 200, webName: 'Haaland', count: 6 },
+    { elementId: 200, webName: 'Haaland', count: 3 },
   ]);
   assert.deepEqual(tcAgg.playerBuckets['بني  مزاب'].upcoming, [
     { elementId: 300, webName: 'Palmer', count: 2 },

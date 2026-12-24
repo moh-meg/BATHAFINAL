@@ -12,6 +12,9 @@ import type {
   PlayerItem,
   PlayersFetchResult,
   ReducedPlayerEntry,
+  StandingEntry,
+  StandingGroup,
+  StandingsFetchResult,
   TeamCountsFetchResult,
   TeamInfo,
   TeamPlayCounts,
@@ -39,7 +42,14 @@ export const DEFAULT_TEAM_COUNTS_ENDPOINTS = [
   '/api/team-counts',
 ] as const;
 
+export const DEFAULT_STANDINGS_ENDPOINTS = [
+  '/api/standings',
+  '/.netlify/functions/standings',
+] as const;
+
 export const DEFAULT_FPL_EVENT = 15;
+export const PRELIMINARY_ROUND_TOUR = 'الدور التمهيدي';
+export const STANDINGS_SHEET_NAME = 'Sheet2';
 
 export const DEFAULT_ONEDRIVE_DOWNLOAD_URLS = [
   'https://onedrive.live.com/personal/13310541d7ff2949/_layouts/15/download.aspx?share=IQCa819eDxX5RJBkUo6rcRrNAbXaYV5W9B98WTnFZfSSsew',
@@ -49,9 +59,96 @@ export const DEFAULT_PLAYERS_ONEDRIVE_DOWNLOAD_URLS = [
   'https://onedrive.live.com/personal/13310541d7ff2949/_layouts/15/download.aspx?share=IQDbxALpCCljSKuq_WSgqScrAd0gdiRKpUUexj05jBe1WTg',
 ] as const;
 
+const KNOWN_LOGO_FILENAMES = [
+  'Arsenal.png',
+  'Aston Villa.png',
+  'BIRMINGHAM.PNG',
+  'BLACKBURN.png',
+  'BOURNMOUTH.png',
+  'BRENTDORD.png',
+  'BRISTOL.PNG',
+  'BURNLEY.png',
+  'Brighton.png',
+  'CARDIFF.PNG',
+  'CRY PALAS.png',
+  'Chelsea.png',
+  'Coventry City.png',
+  'DERBY COUNTY.png',
+  'FORREST.png',
+  'Hull City.png',
+  'Ipswich Town.png',
+  'LIVERPOOL.png',
+  'MIDDLESBROUGH.PNG',
+  'MILLWAL.PNG',
+  'NORWICH.png',
+  'Newcastle.png',
+  'PRESTON.PNG',
+  'QPR.png',
+  'SHEFFILED.png',
+  'SOUTHAMPTON.PNG',
+  'STOCK CITY.png',
+  'SUNDARLAND.png',
+  'SWANSEA CITY.png',
+  'WEST BROM.png',
+  'WOLVES.png',
+  'Watford.png',
+  'bolton.PNG',
+  'everton.png',
+  'fulham.png',
+  'leeds.png',
+  'man city.png',
+  'man utd.png',
+  'spurs.png',
+  'west ham.png',
+  'اولاد الدليل.png',
+  'اولاد الزيبان.png',
+  'اولاد زبانة.png',
+  'بني مزاب.png',
+] as const;
+
+const LOGO_LOOKUP_BY_KEY = new Map<string, string>(
+  KNOWN_LOGO_FILENAMES.map((filename) => [
+    filename
+      .replace(/\.[^.]+$/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase(),
+    filename,
+  ]),
+);
+
+export function hasKnownTeamLogo(teamName: string): boolean {
+  const trimmed = teamName.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return LOGO_LOOKUP_BY_KEY.has(trimmed.replace(/\s+/g, ' ').toLowerCase());
+}
+
 export function resolveTeamLogoUrl(teamName: string): string {
   const trimmed = teamName.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const matched = LOGO_LOOKUP_BY_KEY.get(trimmed.replace(/\s+/g, ' ').toLowerCase());
+  if (matched) {
+    return `/logos/${encodeURIComponent(matched)}`;
+  }
   return `/logos/${encodeURIComponent(trimmed)}.png`;
+}
+
+export function normalizeTourLabel(rawTour: unknown): string {
+  if (typeof rawTour !== 'string') {
+    return '';
+  }
+  return rawTour
+    .replace(/[\u0640]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isPreliminaryRoundTour(rawTour: unknown): boolean {
+  return normalizeTourLabel(rawTour) === PRELIMINARY_ROUND_TOUR;
 }
 
 export const DEFAULT_MATCHES: MatchItem[] = [
@@ -195,12 +292,12 @@ function normalizeStatus(
   return 'upcoming';
 }
 
-function resolveMatchStageClient(rawStage: unknown, matchIndex: number): string {
-  const cleaned = typeof rawStage === 'string' ? rawStage.trim() : '';
-  if (cleaned && !/^demi[\s_-]*finale?\s*!*$/i.test(cleaned)) {
-    return cleaned.toUpperCase();
+function resolveMatchStageClient(rawStage: unknown): string {
+  const cleaned = normalizeTourLabel(rawStage);
+  if (!cleaned) {
+    return PRELIMINARY_ROUND_TOUR;
   }
-  return matchIndex === 1 ? '3RD PLACE MATCH' : 'FINAL!!';
+  return cleaned;
 }
 
 export function normalizeMatchesResponse(raw: unknown): MatchItem[] | null {
@@ -210,7 +307,7 @@ export function normalizeMatchesResponse(raw: unknown): MatchItem[] | null {
       ? raw.matches
       : null;
 
-  if (!list || list.length === 0) {
+  if (!list) {
     return null;
   }
 
@@ -233,7 +330,7 @@ export function normalizeMatchesResponse(raw: unknown): MatchItem[] | null {
 
     normalized.push({
       id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `match-${i + 1}`,
-      stage: resolveMatchStageClient(item.stage, normalized.length),
+      stage: resolveMatchStageClient(item.stage),
       homeTeam,
       awayTeam,
       homeScore,
@@ -246,7 +343,7 @@ export function normalizeMatchesResponse(raw: unknown): MatchItem[] | null {
     });
   }
 
-  return normalized.length > 0 ? normalized : null;
+  return normalized;
 }
 
 export function hasPkZipSignature(bytes: Uint8Array): boolean {
@@ -266,7 +363,7 @@ export function parseWorkbookRows(rows: unknown[][]): MatchItem[] {
     const homeScore = normalizeScore(row[1]);
     const awayScore = normalizeScore(row[2]);
     const awayName = row[3] !== null && row[3] !== undefined ? String(row[3]).trim() : '';
-    const stageCell = row[4] !== null && row[4] !== undefined ? String(row[4]).trim() : '';
+    const tourCell = row[4] !== null && row[4] !== undefined ? String(row[4]).trim() : '';
 
     if (!homeName && !awayName && homeScore === null && awayScore === null) {
       continue;
@@ -274,12 +371,15 @@ export function parseWorkbookRows(rows: unknown[][]): MatchItem[] {
     if (!homeName || !awayName) {
       continue;
     }
+    if (!isPreliminaryRoundTour(tourCell)) {
+      continue;
+    }
 
     const hasScores = homeScore !== null && awayScore !== null;
 
     matches.push({
       id: `match-${rowIndex}`,
-      stage: resolveMatchStageClient(stageCell, matches.length),
+      stage: resolveMatchStageClient(tourCell),
       homeTeam: {
         id: `home-${rowIndex}`,
         name: homeName,
@@ -2472,10 +2572,7 @@ export function aggregateTeamCountsFromSquads(
       }
       const squad = squadsByEntryId.get(entryId);
       if (squad) {
-        const teamCaptainMultiplier = idx === 0 ? 2 : 1;
-        memberCounts.push(
-          scaleSquadPlayCounts(computeSquadPlayCounts(squad), teamCaptainMultiplier),
-        );
+        memberCounts.push(scaleSquadPlayCounts(computeSquadPlayCounts(squad), 1));
       }
     }
     result[teamKey] = sumSquadPlayCountsList(memberCounts);
@@ -2629,8 +2726,7 @@ export function aggregateTeamPlayerBucketsFromSquads(
       }
       const squad = squadsByEntryId.get(entryId);
       if (squad) {
-        const teamCaptainMultiplier = idx === 0 ? 2 : 1;
-        accumulateSquadPlayerBucketsClient(squad, teamCaptainMultiplier, liveMap, upcomingMap);
+        accumulateSquadPlayerBucketsClient(squad, 1, liveMap, upcomingMap);
       }
     }
     result[teamKey] = {
@@ -3009,9 +3105,8 @@ export async function resolveMatchReducedPlayersData({
         continue;
       }
       resolvedMembers += 1;
-      const teamCaptainMultiplier = idx === 0 ? 2 : 1;
-      accumulateSquadPlayerBucketsClient(squad, teamCaptainMultiplier, liveMap, upcomingMap);
-      memberCounts.push(scaleSquadPlayCounts(computeSquadPlayCounts(squad), teamCaptainMultiplier));
+      accumulateSquadPlayerBucketsClient(squad, 1, liveMap, upcomingMap);
+      memberCounts.push(scaleSquadPlayCounts(computeSquadPlayCounts(squad), 1));
     }
 
     return {
@@ -3179,4 +3274,294 @@ export async function fetchTeamCountsData(
 
   return { event, teams: {}, playerBuckets: {}, source: 'empty', updatedAt };
 }
+
+const STANDINGS_GROUP_ORDER = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
+
+function parseStandingNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  const cleaned =
+    value !== null && value !== undefined ? String(value).trim().replace(/,/g, '.') : '';
+  if (!cleaned || cleaned === '-') {
+    return fallback;
+  }
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function compareStandingGroups(a: string, b: string): number {
+  const idxA = STANDINGS_GROUP_ORDER.indexOf(a as (typeof STANDINGS_GROUP_ORDER)[number]);
+  const idxB = STANDINGS_GROUP_ORDER.indexOf(b as (typeof STANDINGS_GROUP_ORDER)[number]);
+  if (idxA !== -1 && idxB !== -1) {
+    return idxA - idxB;
+  }
+  if (idxA !== -1) {
+    return -1;
+  }
+  if (idxB !== -1) {
+    return 1;
+  }
+  return a.localeCompare(b);
+}
+
+export function parseStandingsWorkbookRows(rows: unknown[][]): StandingGroup[] {
+  if (!Array.isArray(rows) || rows.length <= 1) {
+    return [];
+  }
+
+  const headerRow = Array.isArray(rows[0]) ? rows[0] : [];
+  const normalizedHeaders = headerRow.map((cell) =>
+    cell !== null && cell !== undefined ? String(cell).trim().toLowerCase() : '',
+  );
+  const findCol = (names: readonly string[], fallback: number): number => {
+    const idx = normalizedHeaders.findIndex((h) => names.includes(h));
+    return idx >= 0 ? idx : fallback;
+  };
+
+  const cols = {
+    groupe: findCol(['groupe', 'group'], 0),
+    rank: findCol(['rank', 'pos', 'position'], 1),
+    team: findCol(['team', 'club', 'name'], 2),
+    points: findCol(['points', 'pts', 'point'], 3),
+    total: findCol(['total', 'score', 'tot'], 4),
+  };
+
+  const groupsMap = new Map<string, StandingEntry[]>();
+
+  for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
+    const row = Array.isArray(rows[rowIndex]) ? rows[rowIndex] : [];
+    const rawGroup =
+      row[cols.groupe] !== null && row[cols.groupe] !== undefined
+        ? String(row[cols.groupe]).trim().toLowerCase()
+        : '';
+    const team =
+      row[cols.team] !== null && row[cols.team] !== undefined
+        ? String(row[cols.team]).trim()
+        : '';
+
+    if (!rawGroup || !team) {
+      continue;
+    }
+
+    const rankRaw = parseStandingNumber(row[cols.rank], Number.NaN);
+    const rank = Number.isFinite(rankRaw) && rankRaw > 0 ? Math.floor(rankRaw) : 99;
+    const points = parseStandingNumber(row[cols.points], 0);
+    const total = parseStandingNumber(row[cols.total], 0);
+
+    const entry: StandingEntry = {
+      groupe: rawGroup,
+      rank,
+      team,
+      ...(hasKnownTeamLogo(team) ? { logoUrl: resolveTeamLogoUrl(team) } : {}),
+      points,
+      total,
+    };
+
+    const existing = groupsMap.get(rawGroup);
+    if (existing) {
+      existing.push(entry);
+    } else {
+      groupsMap.set(rawGroup, [entry]);
+    }
+  }
+
+  return Array.from(groupsMap.entries())
+    .sort(([a], [b]) => compareStandingGroups(a, b))
+    .map(([groupe, entries]) => ({
+      groupe,
+      label: groupe.toUpperCase(),
+      entries: entries.sort((a, b) => a.rank - b.rank),
+    }));
+}
+
+export function normalizeStandingsResponse(
+  raw: unknown,
+): { groups: StandingGroup[]; hasSheet: boolean } | null {
+  if (!isRecord(raw) || !Array.isArray(raw.groups)) {
+    return null;
+  }
+
+  const hasSheet = typeof raw.hasSheet === 'boolean' ? raw.hasSheet : raw.groups.length > 0;
+  const groupsMap = new Map<string, StandingEntry[]>();
+
+  for (const rawGroup of raw.groups) {
+    if (!isRecord(rawGroup) || !Array.isArray(rawGroup.entries)) {
+      continue;
+    }
+    const groupKey =
+      typeof rawGroup.groupe === 'string' && rawGroup.groupe.trim()
+        ? rawGroup.groupe.trim().toLowerCase()
+        : '';
+    if (!groupKey) {
+      continue;
+    }
+
+    for (const rawEntry of rawGroup.entries) {
+      if (!isRecord(rawEntry)) {
+        continue;
+      }
+      const team = typeof rawEntry.team === 'string' ? rawEntry.team.trim() : '';
+      if (!team) {
+        continue;
+      }
+      const entryGroup =
+        typeof rawEntry.groupe === 'string' && rawEntry.groupe.trim()
+          ? rawEntry.groupe.trim().toLowerCase()
+          : groupKey;
+      const rankRaw = parseStandingNumber(rawEntry.rank, Number.NaN);
+      const rank = Number.isFinite(rankRaw) && rankRaw > 0 ? Math.floor(rankRaw) : 99;
+      const points = parseStandingNumber(rawEntry.points, 0);
+      const total = parseStandingNumber(rawEntry.total, 0);
+      const logoUrl =
+        typeof rawEntry.logoUrl === 'string' && rawEntry.logoUrl.trim()
+          ? rawEntry.logoUrl.trim()
+          : hasKnownTeamLogo(team)
+            ? resolveTeamLogoUrl(team)
+            : undefined;
+
+      const entry: StandingEntry = {
+        groupe: entryGroup,
+        rank,
+        team,
+        ...(logoUrl ? { logoUrl } : {}),
+        points,
+        total,
+      };
+
+      const list = groupsMap.get(entryGroup);
+      if (list) {
+        list.push(entry);
+      } else {
+        groupsMap.set(entryGroup, [entry]);
+      }
+    }
+  }
+
+  const groups: StandingGroup[] = Array.from(groupsMap.entries())
+    .sort(([a], [b]) => compareStandingGroups(a, b))
+    .map(([groupe, entries]) => ({
+      groupe,
+      label: groupe.toUpperCase(),
+      entries: entries.sort((a, b) => a.rank - b.rank),
+    }));
+
+  return { groups, hasSheet };
+}
+
+export async function fetchOneDriveStandingsDirect(
+  excelUrls: readonly string[] = DEFAULT_ONEDRIVE_DOWNLOAD_URLS,
+  fetcher: FetchLike | undefined = typeof fetch === 'function' ? fetch : undefined,
+): Promise<{ groups: StandingGroup[]; hasSheet: boolean } | null> {
+  if (!fetcher) {
+    return null;
+  }
+
+  for (const url of excelUrls) {
+    try {
+      const response = await fetcher(url, { cache: 'no-store' });
+      if (!response.ok || typeof response.arrayBuffer !== 'function') {
+        continue;
+      }
+
+      const contentType = (response.headers?.get('content-type') ?? '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        continue;
+      }
+
+      const buffer = await response.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (!hasPkZipSignature(bytes)) {
+        continue;
+      }
+
+      const XLSX = await import('xlsx');
+      const workbook = XLSX.read(bytes, { type: 'array' });
+      const matchedSheet = workbook.SheetNames.find(
+        (name) => name.trim().toLowerCase() === STANDINGS_SHEET_NAME.toLowerCase(),
+      );
+      if (!matchedSheet) {
+        return { groups: [], hasSheet: false };
+      }
+
+      const sheet = workbook.Sheets[matchedSheet];
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null });
+      return { groups: parseStandingsWorkbookRows(rows), hasSheet: true };
+    } catch {
+      // Try next URL or degrade gracefully
+    }
+  }
+
+  return null;
+}
+
+export async function fetchStandingsData(
+  endpoints: readonly string[] = DEFAULT_STANDINGS_ENDPOINTS,
+  fetcher: FetchLike | undefined = typeof fetch === 'function' ? fetch : undefined,
+  excelFallbackUrls: readonly string[] = DEFAULT_ONEDRIVE_DOWNLOAD_URLS,
+): Promise<StandingsFetchResult> {
+  const updatedAt = new Date().toISOString();
+
+  if (!fetcher) {
+    return { groups: [], hasSheet: false, source: 'empty', updatedAt };
+  }
+
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetcher(endpoint, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+
+      if (!response.ok) {
+        continue;
+      }
+
+      const contentType = (response.headers?.get('content-type') ?? '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        continue;
+      }
+
+      let payload: unknown;
+      if (typeof response.text === 'function') {
+        const rawText = (await response.text()).trim();
+        if (!rawText || rawText.startsWith('<')) {
+          continue;
+        }
+        payload = JSON.parse(rawText);
+      } else if (typeof response.json === 'function') {
+        payload = await response.json();
+      } else {
+        continue;
+      }
+
+      const normalized = normalizeStandingsResponse(payload);
+      if (normalized) {
+        return {
+          groups: normalized.groups,
+          hasSheet: normalized.hasSheet,
+          source: normalized.hasSheet ? 'api' : 'empty',
+          updatedAt,
+        };
+      }
+    } catch {
+      // Try next configured endpoint
+    }
+  }
+
+  if (excelFallbackUrls.length > 0) {
+    const direct = await fetchOneDriveStandingsDirect(excelFallbackUrls, fetcher);
+    if (direct) {
+      return {
+        groups: direct.groups,
+        hasSheet: direct.hasSheet,
+        source: direct.hasSheet ? 'api' : 'empty',
+        updatedAt,
+      };
+    }
+  }
+
+  return { groups: [], hasSheet: false, source: 'error', updatedAt };
+}
+
 

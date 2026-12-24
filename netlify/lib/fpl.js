@@ -1186,7 +1186,7 @@ export function accumulateSquadPlayerBuckets(
 
 /**
  * Aggregates Played / Live / Remaining / Total counts and active/upcoming player buckets for every team in `players`.
- * Treats the first member of each team (`index === 0`) as team captain (counts multiplied by 2).
+ * Counts every team member equally (1x), preserving individual FPL captain (2x/3x) and Bench Boost (BB) rules.
  *
  * @param {{
  *   players: Array<{ teamName?: string, playerId?: string | number }>,
@@ -1310,12 +1310,11 @@ export async function aggregateAllTeamsPlayCounts({
       }
       const counts = entryCountsMap.get(entryId);
       const squad = entrySquadsMap.get(entryId);
-      const teamCaptainMultiplier = idx === 0 ? 2 : 1;
       if (counts) {
-        memberCounts.push(scaleSquadPlayCounts(counts, teamCaptainMultiplier));
+        memberCounts.push(scaleSquadPlayCounts(counts, 1));
       }
       if (squad) {
-        accumulateSquadPlayerBuckets(squad, teamCaptainMultiplier, liveMap, upcomingMap);
+        accumulateSquadPlayerBuckets(squad, 1, liveMap, upcomingMap);
       }
     }
 

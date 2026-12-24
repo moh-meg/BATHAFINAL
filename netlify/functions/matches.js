@@ -12,8 +12,12 @@ import {
   resolveConfiguredShareUrl,
 } from '../lib/oneDrive.js';
 
+import { resolveExactTeamLogoUrl } from '../lib/teamLogos.js';
+
 export const DEFAULT_ONEDRIVE_SHARE_URL =
   'https://1drv.ms/x/c/13310541d7ff2949/IQCa819eDxX5RJBkUo6rcRrNAbXaYV5W9B98WTnFZfSSsew?e=LmocQi';
+
+export const PRELIMINARY_ROUND_TOUR = 'الدور التمهيدي';
 
 export {
   CACHE_CONTROL_HEADER,
@@ -22,6 +26,24 @@ export {
   isValidXlsxBuffer,
   parseCellScore,
 };
+
+export function normalizeTourLabel(rawTour) {
+  if (typeof rawTour !== 'string') {
+    return '';
+  }
+  return rawTour
+    .replace(/[\u0640]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isPreliminaryRoundTour(rawTour) {
+  const normalized = normalizeTourLabel(rawTour);
+  if (!normalized) {
+    return false;
+  }
+  return normalized === PRELIMINARY_ROUND_TOUR;
+}
 
 export function buildOneDriveDownloadCandidates(inputUrl = DEFAULT_ONEDRIVE_SHARE_URL) {
   return buildCandidates(inputUrl);
@@ -37,18 +59,18 @@ function buildTeamInfo(name, fallbackId) {
     id: fallbackId,
     name: trimmed,
     shortName: trimmed,
-    logoUrl: `/logos/${encodeURIComponent(trimmed)}.png`,
+    logoUrl: resolveExactTeamLogoUrl(trimmed),
     primaryColor: '#0038C7',
     secondaryColor: '#FFFFFF',
   };
 }
 
-function resolveMatchStage(rawStage, matchIndex) {
-  const cleaned = typeof rawStage === 'string' ? rawStage.trim() : '';
-  if (cleaned && !/^demi[\s_-]*finale?\s*!*$/i.test(cleaned)) {
-    return cleaned.toUpperCase();
+function resolveMatchStage(rawStage) {
+  const cleaned = normalizeTourLabel(rawStage);
+  if (!cleaned) {
+    return PRELIMINARY_ROUND_TOUR;
   }
-  return matchIndex === 1 ? '3RD PLACE MATCH' : 'FINAL!!';
+  return cleaned;
 }
 
 export function parseExcelRowsToMatches(rows) {
@@ -64,7 +86,7 @@ export function parseExcelRowsToMatches(rows) {
     const homeScore = parseCellScore(row[1]);
     const awayScore = parseCellScore(row[2]);
     const awayName = cleanCellString(row[3]);
-    const stageCell = cleanCellString(row[4]);
+    const tourCell = cleanCellString(row[4]);
 
     if (!homeName && !awayName && homeScore === null && awayScore === null) {
       continue;
@@ -72,8 +94,11 @@ export function parseExcelRowsToMatches(rows) {
     if (!homeName || !awayName) {
       continue;
     }
+    if (!isPreliminaryRoundTour(tourCell)) {
+      continue;
+    }
 
-    const stage = resolveMatchStage(stageCell, matches.length);
+    const stage = resolveMatchStage(tourCell);
     const hasScores = homeScore !== null && awayScore !== null;
 
     matches.push({

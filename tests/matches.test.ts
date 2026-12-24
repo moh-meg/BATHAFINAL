@@ -53,40 +53,35 @@ test('resolveOneDriveDownloadUrl rejects non-HTTPS and untrusted hosts', () => {
   assert.throws(() => resolveOneDriveDownloadUrl('https://evil.example.com/file.xlsx'));
 });
 
-test('parseExcelRowsToMatches parses Row 2+, trims names, keeps 0 scores, skips empty rows, and maps stage headers', () => {
+test('parseExcelRowsToMatches filters Column E (tour) to الدور التمهيدي, trims names, keeps 0 scores, and resolves exact logo URLs', () => {
   const rows = [
-    ['team 1', 'score 1', 'score 2', 'team 2', 'stage'],
-    ['اولاد زبانة ', 0, 0, 'اولاد الدليل'],
-    [null, null, null, null],
-    ['اولاد الزيبان ', '', null, 'بني مزاب ', 'quart de finale'],
+    ['team 1', 'score 1', 'score 2', 'team 2', 'tour'],
+    ['BRISTOL ', 0, 0, 'SWANSEA CITY ', 'الدور التمهيدي'],
+    [null, null, null, null, null],
+    ['اولاد الزيبان ', 12, 10, 'بني مزاب ', 'دور المجموعات'],
+    ['CARDIFF ', '', null, 'Liverpool ', '  الدور   التمهيدي  '],
+    ['WATFORD ', 5, 3, 'MIDDLESBROUGH ', ''],
+    ['اولاد زبانة', 49, 31, 'بني مزاب', 'FINAL!!'],
   ];
 
   const matches = parseExcelRowsToMatches(rows);
   assert.equal(matches.length, 2);
 
-  assert.equal(matches[0].homeTeam.name, 'اولاد زبانة');
-  assert.equal(matches[0].awayTeam.name, 'اولاد الدليل');
+  assert.equal(matches[0].homeTeam.name, 'BRISTOL');
+  assert.equal(matches[0].awayTeam.name, 'SWANSEA CITY');
   assert.equal(matches[0].homeScore, 0);
   assert.equal(matches[0].awayScore, 0);
-  assert.equal(matches[0].stage, 'FINAL!!');
-  assert.equal(
-    matches[0].homeTeam.logoUrl,
-    `/logos/${encodeURIComponent('اولاد زبانة')}.png`,
-  );
+  assert.equal(matches[0].stage, 'الدور التمهيدي');
+  assert.equal(matches[0].homeTeam.logoUrl, '/logos/BRISTOL.PNG');
+  assert.equal(matches[0].awayTeam.logoUrl, `/logos/${encodeURIComponent('SWANSEA CITY.png')}`);
 
-  assert.equal(matches[1].homeTeam.name, 'اولاد الزيبان');
-  assert.equal(matches[1].awayTeam.name, 'بني مزاب');
+  assert.equal(matches[1].homeTeam.name, 'CARDIFF');
+  assert.equal(matches[1].awayTeam.name, 'Liverpool');
   assert.equal(matches[1].homeScore, null);
   assert.equal(matches[1].awayScore, null);
-  assert.equal(matches[1].stage, 'QUART DE FINALE');
-
-  const finalAndThirdMatches = parseExcelRowsToMatches([
-    ['team 1', 'score 1', 'score 2', 'team 2', 'stage'],
-    ['اولاد زبانة', 49, 31, 'بني مزاب', 'DEMI FINAL!!'],
-    ['اولاد الزيبان', 50, 51, 'اولاد الدليل', 'DEMI FINALE !!'],
-  ]);
-  assert.equal(finalAndThirdMatches[0].stage, 'FINAL!!');
-  assert.equal(finalAndThirdMatches[1].stage, '3RD PLACE MATCH');
+  assert.equal(matches[1].stage, 'الدور التمهيدي');
+  assert.equal(matches[1].homeTeam.logoUrl, '/logos/CARDIFF.PNG');
+  assert.equal(matches[1].awayTeam.logoUrl, '/logos/LIVERPOOL.png');
 });
 
 test('getMatchesWithCache caches for 90s and coalesces concurrent requests', async () => {

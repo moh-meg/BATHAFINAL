@@ -33,6 +33,11 @@ function localNetlifyFunctionsPlugin(): Plugin {
           reqPath === '/.netlify/functions/team-counts'
         ) {
           fnRelativePath = 'netlify/functions/team-counts.js';
+        } else if (
+          reqPath === '/api/standings' ||
+          reqPath === '/.netlify/functions/standings'
+        ) {
+          fnRelativePath = 'netlify/functions/standings.js';
         }
 
         if (!fnRelativePath) {

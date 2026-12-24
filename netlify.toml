@@ -33,6 +33,12 @@
   status = 200
   force = true
 
+[[redirects]]
+  from = "/api/standings"
+  to = "/.netlify/functions/standings"
+  status = 200
+  force = true
+
 [[headers]]
   for = "/assets/*"
   [headers.values]

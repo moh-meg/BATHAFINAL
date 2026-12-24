@@ -22,6 +22,7 @@ import {
   fetchFplSquadData,
   fetchMatchesData,
   fetchPlayersData,
+  fetchStandingsData,
   fetchTeamCountsData,
   formatMatchScore,
   formatMatchStatusLabel,
@@ -34,11 +35,14 @@ import {
   getTeamPlayerBucketsForTeam,
   hasPkZipSignature,
   isArabicText,
+  isPreliminaryRoundTour,
   isValidFplEntryId,
   normalizeMatchesResponse,
+  normalizeStandingsResponse,
   normalizeTeamCountsResponse,
   normalizeTeamPlayerBucketsResponse,
   parsePlayersWorkbookRows,
+  parseStandingsWorkbookRows,
   parseWorkbookRows,
   resetFplClientCachesForTests,
   resolveBucketPlayerIdentityClient,
@@ -50,15 +54,18 @@ import {
   resolveTeamLogoUrl,
 } from './matchesService';
 
-test('resolveTeamLogoUrl encodes Arabic team names cleanly', () => {
+test('resolveTeamLogoUrl encodes Arabic team names and resolves exact case-insensitive English logo filenames', () => {
   assert.equal(
     resolveTeamLogoUrl('  اولاد الدليل  '),
-    `/logos/${encodeURIComponent('اولاد الدليل')}.png`,
+    `/logos/${encodeURIComponent('اولاد الدليل.png')}`,
   );
   assert.equal(
     resolveTeamLogoUrl('بني مزاب'),
-    `/logos/${encodeURIComponent('بني مزاب')}.png`,
+    `/logos/${encodeURIComponent('بني مزاب.png')}`,
   );
+  assert.equal(resolveTeamLogoUrl('BRISTOL '), '/logos/BRISTOL.PNG');
+  assert.equal(resolveTeamLogoUrl('Liverpool'), '/logos/LIVERPOOL.png');
+  assert.equal(resolveTeamLogoUrl('WEST HAM'), `/logos/${encodeURIComponent('west ham.png')}`);
 });
 
 test('formatMatchScore formats numeric scores including 0 and defaults upcoming matches to dash', () => {
@@ -90,14 +97,14 @@ test('formatMatchStatusLabel formats live, finished, and upcoming states cleanly
   assert.equal(formatMatchStatusLabel({ ...base, status: 'finished' }), 'TERMINÉ');
 });
 
-test('normalizeMatchesResponse accepts both array and { matches } payloads', () => {
+test('normalizeMatchesResponse accepts both array and { matches } payloads and preserves stage labels', () => {
   const samplePayload = {
     matches: [
       {
         id: 'qf-1',
-        stage: 'quart de finale',
-        homeTeam: { id: 'a', name: 'Batha City', shortName: 'BTH' },
-        awayTeam: { id: 'b', name: 'Raja North', shortName: 'RJN' },
+        stage: 'الدور التمهيدي',
+        homeTeam: { id: 'a', name: 'BRISTOL', shortName: 'BRS' },
+        awayTeam: { id: 'b', name: 'SWANSEA CITY', shortName: 'SWA' },
         homeScore: 0,
         awayScore: 2,
         status: 'finished',
@@ -108,44 +115,32 @@ test('normalizeMatchesResponse accepts both array and { matches } payloads', () 
   const normalized = normalizeMatchesResponse(samplePayload);
   assert.ok(normalized);
   assert.equal(normalized.length, 1);
-  assert.equal(normalized[0].stage, 'QUART DE FINALE');
+  assert.equal(normalized[0].stage, 'الدور التمهيدي');
   assert.equal(normalized[0].homeScore, 0);
   assert.equal(normalized[0].awayScore, 2);
 
-  assert.equal(normalizeMatchesResponse({ matches: [] }), null);
+  assert.deepEqual(normalizeMatchesResponse({ matches: [] }), []);
   assert.equal(normalizeMatchesResponse('invalid'), null);
-
-  const normalizedReplaced = normalizeMatchesResponse({
-    matches: [
-      {
-        id: 'm1',
-        stage: 'DEMI FINALE !!',
-        homeTeam: { id: 'a', name: 'اولاد زبانة', shortName: 'ZBN' },
-        awayTeam: { id: 'b', name: 'بني مزاب', shortName: 'MZB' },
-      },
-      {
-        id: 'm2',
-        stage: 'DEMI FINAL!!',
-        homeTeam: { id: 'c', name: 'اولاد الزيبان', shortName: 'ZIB' },
-        awayTeam: { id: 'd', name: 'اولاد الدليل', shortName: 'DLL' },
-      },
-    ],
-  });
-  assert.equal(normalizedReplaced?.[0].stage, 'FINAL!!');
-  assert.equal(normalizedReplaced?.[1].stage, '3RD PLACE MATCH');
 });
 
-test('parseWorkbookRows and hasPkZipSignature handle real Excel buffers, 0 scores, and match headers', () => {
+test('parseWorkbookRows filters strictly to الدور التمهيدي (Column E tour) and handles real Excel buffers', () => {
   const rows = [
-    ['team 1', 'score 1', 'score 2', 'team 2'],
-    ['اولاد زبانة ', 2, 0, 'اولاد الدليل'],
-    ['اولاد الزيبان ', 1, 1, 'بني مزاب'],
+    ['team 1', 'score 1', 'score 2', 'team 2', 'tour'],
+    ['BRISTOL ', 2, 0, 'SWANSEA CITY', 'الدور التمهيدي'],
+    ['CARDIFF ', 1, 1, 'Liverpool', 'دور المجموعات'],
+    ['WATFORD ', 0, 0, 'MIDDLESBROUGH', '  الدور التمهيدي '],
+    ['BOLTON ', 3, 2, 'WEST HAM', ''],
   ];
   const parsed = parseWorkbookRows(rows);
   assert.equal(parsed.length, 2);
-  assert.equal(parsed[0].stage, 'FINAL!!');
-  assert.equal(parsed[1].stage, '3RD PLACE MATCH');
+  assert.equal(parsed[0].homeTeam.name, 'BRISTOL');
+  assert.equal(parsed[0].stage, 'الدور التمهيدي');
+  assert.equal(parsed[0].homeTeam.logoUrl, '/logos/BRISTOL.PNG');
+  assert.equal(parsed[1].homeTeam.name, 'WATFORD');
+  assert.equal(parsed[1].homeTeam.logoUrl, '/logos/Watford.png');
   assert.equal(formatMatchScore(parsed[0].homeScore, parsed[0].awayScore), '2 - 0');
+  assert.equal(isPreliminaryRoundTour('الدور التمهيدي'), true);
+  assert.equal(isPreliminaryRoundTour('دور المجموعات'), false);
 
   assert.equal(hasPkZipSignature(new Uint8Array([0x50, 0x4b, 0x03, 0x04])), true);
   assert.equal(hasPkZipSignature(new Uint8Array([0x3c, 0x21, 0x64, 0x6f])), false);
@@ -154,8 +149,9 @@ test('parseWorkbookRows and hasPkZipSignature handle real Excel buffers, 0 score
 test('fetchMatchesData falls back to browser OneDrive .xlsx when Netlify endpoint returns 404, then DEFAULT_MATCHES on failure', async () => {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([
-    ['team 1', 'score 1', 'score 2', 'team 2'],
-    ['اولاد زبانة ', 0, 0, 'اولاد الدليل'],
+    ['team 1', 'score 1', 'score 2', 'team 2', 'tour'],
+    ['اولاد زبانة ', 0, 0, 'اولاد الدليل', 'الدور التمهيدي'],
+    ['بني مزاب ', 1, 2, 'اولاد الزيبان', 'ربع النهائي'],
   ]);
   XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
   const xlsxUint8 = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
@@ -179,6 +175,7 @@ test('fetchMatchesData falls back to browser OneDrive .xlsx when Netlify endpoin
   assert.equal(excelFallbackResult.matches.length, 1);
   assert.equal(excelFallbackResult.matches[0].homeScore, 0);
   assert.equal(excelFallbackResult.matches[0].awayScore, 0);
+  assert.equal(excelFallbackResult.matches[0].stage, 'الدور التمهيدي');
 
   const fallbackResult = await fetchMatchesData(
     ['/broken'],
@@ -938,7 +935,7 @@ test('aggregateTeamCountsFromSquads and fetchTeamCountsData aggregate counts per
   });
   assert.equal(normalizeTeamCountsResponse({ invalid: true }), null);
 
-  // 2. Preview fallback sums across all team members with index === 0 doubled (2x + 1x = 3x for 2 members, 2x for 1 member)
+  // 2. Preview fallback sums across all team members equally (1x each: 2x for 2 members, 1x for 1 member)
   const fallbackResult = await fetchTeamCountsData(
     players,
     DEFAULT_FPL_EVENT,
@@ -949,19 +946,19 @@ test('aggregateTeamCountsFromSquads and fetchTeamCountsData aggregate counts per
     true,
   );
   assert.equal(fallbackResult.source, 'preview-fallback');
-  // 2 members on اولاد زبانة -> member[0]*2 + member[1]*1 = 3 * { played: 6, playing: 4, remaining: 2, total: 12 }
+  // 2 members on اولاد زبانة -> member[0]*1 + member[1]*1 = 2 * { played: 6, playing: 4, remaining: 2, total: 12 }
   assert.deepEqual(getTeamCountsForTeam(fallbackResult.teams, 'اولاد زبانة'), {
-    total: 36,
-    played: 18,
-    playing: 12,
-    remaining: 6,
-  });
-  // 1 member on اولاد الدليل -> member[0]*2 = 2 * { played: 6, playing: 4, remaining: 2, total: 12 }
-  assert.deepEqual(getTeamCountsForTeam(fallbackResult.teams, 'اولاد الدليل'), {
     total: 24,
     played: 12,
     playing: 8,
     remaining: 4,
+  });
+  // 1 member on اولاد الدليل -> member[0]*1 = 1 * { played: 6, playing: 4, remaining: 2, total: 12 }
+  assert.deepEqual(getTeamCountsForTeam(fallbackResult.teams, 'اولاد الدليل'), {
+    total: 12,
+    played: 6,
+    playing: 4,
+    remaining: 2,
   });
 
   // 3. Direct pure helper sanity
@@ -1074,8 +1071,8 @@ test('computeReducedPlayersBetweenTeams and playerBuckets helpers reduce live an
     squadsByEntry,
   );
   assert.deepEqual(getTeamPlayerBucketsForTeam(teamBuckets, ' اولاد زبانة '), {
-    live: [{ elementId: 411, webName: 'Haaland', count: 4 }],
-    upcoming: [{ elementId: 346, webName: 'Rogers', count: 2 }],
+    live: [{ elementId: 411, webName: 'Haaland', count: 2 }],
+    upcoming: [{ elementId: 346, webName: 'Rogers', count: 1 }],
   });
 
   // normalizeTeamPlayerBucketsResponse & fetchTeamCountsData propagate playerBuckets
@@ -1235,16 +1232,16 @@ test('resolveBucketPlayerIdentityClient and resolveMatchReducedPlayersData resol
   // Should NOT refetch already-loaded 1001, ONLY fetch missing 2001
   assert.deepEqual(fetchedUrls, ['/.netlify/functions/fpl-squad?entryId=2001&event=15']);
   assert.equal(resolved.resolvedRealSquadCount, 2);
-  // Home (1001 captain 2x): Haaland = 2*2 = 4 live, Palmer = 1*2 = 2 upcoming (Watkins ignored, no BB)
-  // Away (2001 captain 2x + BB): Haaland = 1*2 = 2 live, Saka = 1*2 = 2 live, Palmer (BB bench) = 1*2 = 2 upcoming
-  // Net reduced: Live Home Haaland *2, Away Saka *2; Upcoming Palmer 2 vs 2 -> cancelled out (0)
+  // Home (1001, 1x): Haaland = 2 (C), Palmer = 1 (Watkins ignored, no BB)
+  // Away (2001, 1x + BB): Haaland = 1, Saka = 1, Palmer (BB bench) = 1
+  // Net reduced: Live Home Haaland *1, Away Saka *1; Upcoming Palmer 1 vs 1 -> cancelled out (0)
   assert.deepEqual(
     resolved.comparison.home.live.map((e) => e.displayLabel),
-    ['Haaland *2'],
+    ['Haaland *1'],
   );
   assert.deepEqual(
     resolved.comparison.away.live.map((e) => e.displayLabel),
-    ['Saka *2'],
+    ['Saka *1'],
   );
   assert.deepEqual(resolved.comparison.home.upcoming, []);
   assert.deepEqual(resolved.comparison.away.upcoming, []);
@@ -1275,14 +1272,14 @@ test('reduced players calculation sums full effective weights (4 + 2 + 1 = 7) ac
     points: 0,
   });
 
-  // Home team:
-  // - Member 0 (index 0 -> 2x) captains Haaland (2x) => 4
-  // - Member 1 (index 1 -> 1x) captains Haaland (2x) => 2
-  // - Member 2 (index 2 -> 1x) has Haaland on BB bench (1x) => 1
-  // Total Home Haaland weight = 4 + 2 + 1 = 7
+  // Home team (every member weighted 1x):
+  // - Member 0 (1x) captains Haaland (2x) => 2
+  // - Member 1 (1x) captains Haaland (2x) => 2
+  // - Member 2 (1x) has Haaland on BB bench (1x) => 1
+  // Total Home Haaland weight = 2 + 2 + 1 = 5
   // Away team:
-  // - Member 0 (index 0 -> 2x) has Haaland regular starter (1x) => 2
-  // Net Reduced: Home Haaland *5
+  // - Member 0 (1x) has Haaland regular starter (1x) => 1
+  // Net Reduced: Home Haaland *4
   const squadsByEntry = new Map([
     [
       '101',
@@ -1356,8 +1353,8 @@ test('reduced players calculation sums full effective weights (4 + 2 + 1 = 7) ac
     squadsByEntry,
   );
 
-  assert.equal(getTeamPlayerBucketsForTeam(buckets, 'اولاد زبانة')?.live[0].count, 7);
-  assert.equal(getTeamPlayerBucketsForTeam(buckets, 'اولاد الدليل')?.live[0].count, 2);
+  assert.equal(getTeamPlayerBucketsForTeam(buckets, 'اولاد زبانة')?.live[0].count, 5);
+  assert.equal(getTeamPlayerBucketsForTeam(buckets, 'اولاد الدليل')?.live[0].count, 1);
 
   const comparison = computeReducedPlayersBetweenTeams(
     getTeamPlayerBucketsForTeam(buckets, 'اولاد زبانة'),
@@ -1365,12 +1362,12 @@ test('reduced players calculation sums full effective weights (4 + 2 + 1 = 7) ac
   );
   assert.deepEqual(
     comparison.home.live.map((e) => e.displayLabel),
-    ['Haaland *5'],
+    ['Haaland *4'],
   );
   assert.deepEqual(comparison.away.live, []);
 });
 
-test('resolveMatchReducedPlayersData preserves TC 3x, promoted VC, BB bench, and index === 0 2x from /.netlify/functions/fpl-squad responses', async () => {
+test('resolveMatchReducedPlayersData preserves TC 3x, promoted VC, and BB bench with equal 1x member weight from fpl-squad responses', async () => {
   resetFplClientCachesForTests();
 
   const mkApiPlayer = (
@@ -1473,19 +1470,85 @@ test('resolveMatchReducedPlayersData preserves TC 3x, promoted VC, BB bench, and
     enablePreviewFallback: false,
   });
 
-  // Home live: Haaland = 6 + 1 = 7; Away live: Haaland = 2 => Home Haaland *5
+  // Home live: Haaland = 3 (TC) + 1 (BB bench) = 4; Away live: Haaland = 1 => Home Haaland *3
   assert.deepEqual(
     resolved.comparison.home.live.map((e) => e.displayLabel),
-    ['Haaland *5'],
+    ['Haaland *3'],
   );
   assert.deepEqual(resolved.comparison.away.live, []);
-  // Home upcoming: Palmer = 2 + 2 = 4 (Salah promoted out = 0, Saka non-BB bench ignored); Away upcoming: Palmer = 2 => Home Palmer *2
+  // Home upcoming: Palmer = 1 + 2 (promoted VC) = 3 (Salah promoted out = 0, Saka non-BB bench ignored); Away upcoming: Palmer = 1 => Home Palmer *2
   assert.deepEqual(
     resolved.comparison.home.upcoming.map((e) => e.displayLabel),
     ['Palmer *2'],
   );
   assert.deepEqual(resolved.comparison.away.upcoming, []);
 });
+
+test('parseStandingsWorkbookRows, normalizeStandingsResponse, and fetchStandingsData handle Sheet2 groups a-h cleanly', async () => {
+  const rows = [
+    ['groupe', 'rank', 'team', 'points', 'total'],
+    ['b', 2, 'دور تمهيدي 2', 3, 95],
+    ['a', 2, 'BRISTOL', 4, 120],
+    ['a', 1, 'دور تمهيدي 1', 6, 145],
+    ['b', 1, 'Liverpool', 6, 150],
+  ];
+  const groups = parseStandingsWorkbookRows(rows);
+  assert.deepEqual(
+    groups.map((g) => g.groupe),
+    ['a', 'b'],
+  );
+  assert.equal(groups[0].entries[0].team, 'دور تمهيدي 1');
+  assert.equal(groups[0].entries[1].team, 'BRISTOL');
+  assert.equal(groups[0].entries[1].logoUrl, '/logos/BRISTOL.PNG');
+  assert.equal(groups[1].entries[0].logoUrl, '/logos/LIVERPOOL.png');
+
+  const normalized = normalizeStandingsResponse({
+    hasSheet: true,
+    groups,
+  });
+  assert.ok(normalized?.hasSheet);
+  assert.equal(normalized?.groups.length, 2);
+
+  // API returning hasSheet: false degrades cleanly to empty state
+  const missingSheet = await fetchStandingsData(
+    ['/api/standings'],
+    async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({ hasSheet: false, groups: [] }),
+    }),
+    [],
+  );
+  assert.equal(missingSheet.source, 'empty');
+  assert.equal(missingSheet.hasSheet, false);
+  assert.deepEqual(missingSheet.groups, []);
+
+  // Browser Excel fallback reads Sheet2 when API returns 404
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['team 1', 'score 1', 'score 2', 'team 2', 'tour']]), 'Sheet1');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Sheet2');
+  const xlsxBuf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+  const fallbackResult = await fetchStandingsData(
+    ['/api/standings'],
+    async (url) => {
+      if (url === '/api/standings') {
+        return { ok: false, status: 404 };
+      }
+      return {
+        ok: true,
+        headers: { get: () => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+        arrayBuffer: async () => xlsxBuf,
+      };
+    },
+    ['https://onedrive.live.com/mock.xlsx'],
+  );
+  assert.equal(fallbackResult.source, 'api');
+  assert.equal(fallbackResult.hasSheet, true);
+  assert.equal(fallbackResult.groups.length, 2);
+});
+
 
 
 

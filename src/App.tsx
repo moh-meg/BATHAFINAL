@@ -8,11 +8,14 @@ import { MatchCard } from './components/MatchCard';
 import { MatchCardSkeleton } from './components/MatchCardSkeleton';
 import { PosterBackground } from './components/PosterBackground';
 import { ReducedPlayersModal } from './components/ReducedPlayersModal';
+import { StandingsView } from './components/StandingsView';
 import type {
   FplSquadData,
   MatchItem,
   MatchReducedPlayersComparison,
   PlayerItem,
+  StandingGroup,
+  StandingsFetchResult,
   TeamCountsFetchResult,
   TeamPlayCounts,
   TeamPlayerBuckets,
@@ -21,17 +24,25 @@ import {
   DEFAULT_FPL_EVENT,
   fetchMatchesData,
   fetchPlayersData,
+  fetchStandingsData,
   fetchTeamCountsData,
   getTeamCountsForTeam,
   normalizeTeamKey,
   resolveMatchReducedPlayersData,
 } from './utils/matchesService';
 
+type ActiveViewTab = 'matches' | 'standings';
+
 const AUTO_REFRESH_INTERVAL_MS = 60_000;
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveViewTab>('matches');
   const [matches, setMatches] = useState<MatchItem[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [standingsGroups, setStandingsGroups] = useState<StandingGroup[]>([]);
+  const [standingsHasSheet, setStandingsHasSheet] = useState<boolean>(false);
+  const [standingsSource, setStandingsSource] = useState<StandingsFetchResult['source']>('empty');
+  const [isLoadingStandings, setIsLoadingStandings] = useState<boolean>(true);
   const [players, setPlayers] = useState<PlayerItem[]>([]);
   const [isLoadingPlayers, setIsLoadingPlayers] = useState<boolean>(false);
   const [teamCounts, setTeamCounts] = useState<Record<string, TeamPlayCounts>>({});
@@ -60,6 +71,21 @@ export default function App() {
 
     if (isInitial) {
       setIsLoading(false);
+    }
+  }, []);
+
+  const loadStandings = useCallback(async (isInitial: boolean) => {
+    if (isInitial) {
+      setIsLoadingStandings(true);
+    }
+
+    const result = await fetchStandingsData();
+    setStandingsGroups(result.groups);
+    setStandingsHasSheet(result.hasSheet);
+    setStandingsSource(result.source);
+
+    if (isInitial) {
+      setIsLoadingStandings(false);
     }
   }, []);
 
@@ -100,15 +126,20 @@ export default function App() {
     let active = true;
 
     const runInitialLoad = async () => {
-      const [matchesResult, playersResult] = await Promise.all([
+      const [matchesResult, playersResult, standingsResult] = await Promise.all([
         fetchMatchesData(),
         fetchPlayersData(),
+        fetchStandingsData(),
       ]);
       if (!active) {
         return;
       }
       setMatches(matchesResult.matches);
       setIsLoading(false);
+      setStandingsGroups(standingsResult.groups);
+      setStandingsHasSheet(standingsResult.hasSheet);
+      setStandingsSource(standingsResult.source);
+      setIsLoadingStandings(false);
       playersRef.current = playersResult.players;
       setPlayers(playersResult.players);
       hasLoadedPlayersRef.current = true;
@@ -130,6 +161,7 @@ export default function App() {
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void loadMatches(false);
+        void loadStandings(false);
         void loadPlayers(false);
       }
     }, AUTO_REFRESH_INTERVAL_MS);
@@ -138,7 +170,7 @@ export default function App() {
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [loadMatches, loadPlayers]);
+  }, [loadMatches, loadPlayers, loadStandings]);
 
   const handleToggleMatch = useCallback(
     (matchId: string) => {
@@ -253,39 +285,119 @@ export default function App() {
             <LeagueBrandBadge logoUrl={leagueLogoUrl} />
           </div>
 
-          {/* Centered Hero + Match Cards */}
-          <main className="mx-auto flex w-full max-w-[850px] flex-1 flex-col items-center justify-center pb-4">
+          {/* Centered Hero + Toggle + Match Cards / Group Standings */}
+          <main
+            className={`mx-auto flex w-full flex-1 flex-col items-center justify-start pb-4 ${
+              activeTab === 'standings' ? 'max-w-[1040px]' : 'max-w-[850px]'
+            }`}
+          >
             <HeroTitle />
 
-            <section
-              aria-label="Match Results"
-              aria-busy={isLoading}
-              className="flex w-full flex-col gap-5 sm:gap-7 md:gap-8"
+            {/* Matches / Standings Toggle */}
+            <div
+              role="tablist"
+              dir="rtl"
+              aria-label="أقسام البطولة"
+              data-testid="view-toggle"
+              className="mb-5 sm:mb-7 inline-flex items-center gap-1 rounded-lg bg-[#08153E] p-1 shadow-[0_8px_24px_rgba(0,18,74,0.38)] ring-1 ring-white/20"
             >
-              {isLoading ? (
-                <>
-                  <MatchCardSkeleton />
-                  <MatchCardSkeleton />
-                </>
-              ) : (
-                matches.map((match) => (
-                  <MatchCard
-                    key={match.id}
-                    match={match}
-                    players={players}
-                    isLoadingPlayers={isLoadingPlayers}
-                    homeCounts={getTeamCountsForTeam(teamCounts, match.homeTeam.name)}
-                    awayCounts={getTeamCountsForTeam(teamCounts, match.awayTeam.name)}
-                    isLoadingCounts={isLoadingTeamCounts}
-                    isExpanded={expandedMatchId === match.id}
-                    onToggle={() => handleToggleMatch(match.id)}
-                    onOpenReducedPlayers={() => handleOpenReducedPlayers(match)}
-                    selectedPlayerId={selectedPlayer?.id ?? null}
-                    onSelectPlayer={handleSelectPlayer}
-                  />
-                ))
-              )}
-            </section>
+              <button
+                type="button"
+                role="tab"
+                id="tab-matches"
+                aria-selected={activeTab === 'matches'}
+                aria-controls="panel-matches"
+                data-testid="tab-matches"
+                onClick={() => setActiveTab('matches')}
+                className={`min-h-[44px] cursor-pointer whitespace-nowrap shrink-0 rounded-md px-5 sm:px-7 text-sm sm:text-base font-extrabold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFD60A] ${
+                  activeTab === 'matches'
+                    ? 'bg-[#FFD60A] text-[#0B1B4D] shadow-sm'
+                    : 'text-white/85 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                نتائج المباريات
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-standings"
+                aria-selected={activeTab === 'standings'}
+                aria-controls="panel-standings"
+                data-testid="tab-standings"
+                onClick={() => setActiveTab('standings')}
+                className={`min-h-[44px] cursor-pointer whitespace-nowrap shrink-0 rounded-md px-5 sm:px-7 text-sm sm:text-base font-extrabold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFD60A] ${
+                  activeTab === 'standings'
+                    ? 'bg-[#FFD60A] text-[#0B1B4D] shadow-sm'
+                    : 'text-white/85 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                الترتيب
+              </button>
+            </div>
+
+            {activeTab === 'matches' ? (
+              <section
+                id="panel-matches"
+                role="tabpanel"
+                aria-labelledby="tab-matches"
+                aria-busy={isLoading}
+                className="flex w-full flex-col gap-5 sm:gap-7 md:gap-8"
+              >
+                {isLoading ? (
+                  <>
+                    <MatchCardSkeleton />
+                    <MatchCardSkeleton />
+                  </>
+                ) : matches.length === 0 ? (
+                  <div
+                    dir="rtl"
+                    data-testid="matches-empty"
+                    className="mx-auto w-full max-w-[640px] overflow-hidden bg-[#EFEFEF] shadow-[0_10px_28px_rgba(0,18,74,0.34)]"
+                  >
+                    <div className="flex h-10 items-center justify-center bg-[#FF3B30] px-4">
+                      <h2 className="font-poster-arabic text-stroke-stage text-base sm:text-lg font-black">
+                        الدور التمهيدي
+                      </h2>
+                    </div>
+                    <p className="px-6 py-8 text-center text-sm sm:text-base font-bold text-[#334155]">
+                      لا توجد مباريات مسجلة في الدور التمهيدي حالياً.
+                    </p>
+                  </div>
+                ) : (
+                  matches.map((match) => (
+                    <MatchCard
+                      key={match.id}
+                      match={match}
+                      players={players}
+                      isLoadingPlayers={isLoadingPlayers}
+                      homeCounts={getTeamCountsForTeam(teamCounts, match.homeTeam.name)}
+                      awayCounts={getTeamCountsForTeam(teamCounts, match.awayTeam.name)}
+                      isLoadingCounts={isLoadingTeamCounts}
+                      isExpanded={expandedMatchId === match.id}
+                      onToggle={() => handleToggleMatch(match.id)}
+                      onOpenReducedPlayers={() => handleOpenReducedPlayers(match)}
+                      selectedPlayerId={selectedPlayer?.id ?? null}
+                      onSelectPlayer={handleSelectPlayer}
+                    />
+                  ))
+                )}
+              </section>
+            ) : (
+              <div
+                id="panel-standings"
+                role="tabpanel"
+                aria-labelledby="tab-standings"
+                className="w-full"
+              >
+                <StandingsView
+                  groups={standingsGroups}
+                  isLoading={isLoadingStandings}
+                  hasSheet={standingsHasSheet}
+                  source={standingsSource}
+                  onRetry={() => void loadStandings(true)}
+                />
+              </div>
+            )}
           </main>
 
           {/* Centered Arabic Footer */}

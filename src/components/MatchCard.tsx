@@ -123,7 +123,10 @@ export function MatchCard({
         {/* Center Section: Top Red Header Bar + Score Display */}
         <div className="flex min-w-0 flex-1 flex-col bg-[#EFEFEF]">
           <div className="relative flex h-8 sm:h-10 md:h-[42px] items-center justify-center bg-[#FF3B30] px-8 sm:px-10">
-            <h2 className="font-poster-display text-stroke-stage truncate text-center text-sm sm:text-lg md:text-[21px] tracking-[0.06em] uppercase">
+            <h2
+              dir="auto"
+              className="font-poster-display text-stroke-stage truncate text-center text-sm sm:text-lg md:text-[21px] tracking-[0.04em] uppercase"
+            >
               {match.stage}
             </h2>
             <ChevronDown
