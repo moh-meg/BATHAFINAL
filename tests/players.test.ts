@@ -64,3 +64,23 @@ test('getPlayersWithCache caches for 90s and sets Cache-Control header', async (
     'public, max-age=30, s-maxage=90, stale-while-revalidate=30',
   );
 });
+
+test('parseExcelRowsToPlayers extracts optional GW columns and falls back to closest lower or latest GW', () => {
+  const rows = [
+    ['team', 'player name', 'id', 'points', 'GW15', 'points gw 17'],
+    ['Arsenal', 'Ahmed', 7724, 30, 48, 61],
+    ['Liverpool', 'Omar', 9901, 25, null, null],
+  ];
+
+  const players = parseExcelRowsToPlayers(rows, 16);
+  assert.equal(players.length, 2);
+  assert.deepEqual(players[0].scoresByEvent, { 15: 48, 17: 61 });
+  // GW16 is missing -> falls back to closest lower populated GW15
+  assert.equal(players[0].playerScore, 48);
+  // Single points column still works when GW columns are empty
+  assert.equal(players[1].scoresByEvent, undefined);
+  assert.equal(players[1].playerScore, 25);
+
+  const exactPlayers = parseExcelRowsToPlayers(rows, 17);
+  assert.equal(exactPlayers[0].playerScore, 61);
+});

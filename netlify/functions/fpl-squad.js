@@ -1,14 +1,21 @@
 import {
-  DEFAULT_FPL_EVENT,
   FPL_SQUAD_CACHE_CONTROL,
   FplUpstreamError,
   getFplSquadWithCache,
+  isAutoEventRequest,
+  resolveCurrentFplEventWithCache,
   validateEntryId,
   validateEventId,
 } from '../lib/fpl.js';
-import { getPlayersWithCache } from './players.js';
+import { getPlayersWithCache, resolvePlayerScoreForEvent } from './players.js';
 
-export function resolveExcelPointsForEntry(entryId, players = []) {
+/**
+ * @param {string | number} entryId
+ * @param {Array<{ playerId?: string | number, playerScore?: number | null, scoresByEvent?: Record<number, number> }>} [players]
+ * @param {number | null | undefined} [eventId]
+ * @returns {number}
+ */
+export function resolveExcelPointsForEntry(entryId, players = [], eventId = null) {
   const targetId = String(entryId ?? '').trim();
   if (!targetId || !Array.isArray(players)) {
     return 0;
@@ -16,10 +23,11 @@ export function resolveExcelPointsForEntry(entryId, players = []) {
   const matched = players.find(
     (item) => item && String(item.playerId ?? '').trim() === targetId,
   );
-  if (matched && typeof matched.playerScore === 'number' && Number.isFinite(matched.playerScore)) {
-    return matched.playerScore;
+  if (!matched) {
+    return 0;
   }
-  return 0;
+  const resolved = resolvePlayerScoreForEvent(matched, eventId);
+  return typeof resolved === 'number' && Number.isFinite(resolved) ? resolved : 0;
 }
 
 export async function handler(event) {
@@ -40,7 +48,13 @@ export async function handler(event) {
     };
   }
 
-  const eventId = validateEventId(query.event, DEFAULT_FPL_EVENT);
+  let eventId;
+  if (isAutoEventRequest(query.event)) {
+    const resolved = await resolveCurrentFplEventWithCache();
+    eventId = resolved.gameweek;
+  } else {
+    eventId = validateEventId(query.event, null);
+  }
   if (!eventId) {
     return {
       statusCode: 400,
@@ -61,10 +75,11 @@ export async function handler(event) {
       getPlayersWithCache().catch(() => null),
     ]);
     const excelPlayers = playersResult?.payload?.players ?? [];
-    const excelEventPoints = resolveExcelPointsForEntry(entryId, excelPlayers);
+    const excelEventPoints = resolveExcelPointsForEntry(entryId, excelPlayers, eventId);
     const responsePayload = {
       ...payload,
       event: eventId,
+      gameweek: eventId,
       eventPoints: excelEventPoints,
     };
 

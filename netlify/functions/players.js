@@ -19,9 +19,96 @@ export function resolvePlayersDownloadUrl(inputUrl = DEFAULT_PLAYERS_ONEDRIVE_SH
   return buildCandidates(inputUrl)[0];
 }
 
-export function parseExcelRowsToPlayers(rows) {
+function extractGameweekFromHeader(rawHeader) {
+  const header = cleanCellString(rawHeader);
+  if (!header) {
+    return null;
+  }
+  // Matches headers like "GW16", "GW 16", "gw_16", "points gw16", "pts gw 16", "gameweek 16", "الجولة 16"
+  const match = header.match(/(?:^|[\s_\-/(])(?:gw|gameweek|week|جولة|الجولة)[\s_\-]*(\d{1,2})(?:$|[\s_\-/])/i);
+  if (!match) {
+    return null;
+  }
+  const gw = Number(match[1]);
+  return Number.isInteger(gw) && gw >= 1 && gw <= 38 ? gw : null;
+}
+
+export function resolvePlayerScoreForEvent(player, targetEvent = null) {
+  if (!player || typeof player !== 'object') {
+    return null;
+  }
+
+  const scoresByEvent = player.scoresByEvent;
+  if (scoresByEvent && typeof scoresByEvent === 'object') {
+    const entries = Object.entries(scoresByEvent)
+      .map(([gwKey, val]) => [Number(gwKey), val])
+      .filter(
+        ([gw, val]) =>
+          Number.isInteger(gw) &&
+          gw >= 1 &&
+          gw <= 38 &&
+          typeof val === 'number' &&
+          Number.isFinite(val),
+      )
+      .sort((a, b) => a[0] - b[0]);
+
+    if (entries.length > 0) {
+      const requested =
+        typeof targetEvent === 'number' && Number.isInteger(targetEvent) && targetEvent >= 1 && targetEvent <= 38
+          ? targetEvent
+          : null;
+
+      if (requested !== null) {
+        const exact = entries.find(([gw]) => gw === requested);
+        if (exact) {
+          return exact[1];
+        }
+        // Prefer closest lower populated GW column
+        let closestLower = null;
+        for (const entry of entries) {
+          if (entry[0] < requested) {
+            closestLower = entry;
+          }
+        }
+        if (closestLower) {
+          return closestLower[1];
+        }
+      }
+
+      // Otherwise use the latest available GW column
+      return entries[entries.length - 1][1];
+    }
+  }
+
+  return typeof player.playerScore === 'number' && Number.isFinite(player.playerScore)
+    ? player.playerScore
+    : null;
+}
+
+/**
+ * @param {any[][]} rows
+ * @param {number | null | undefined} [targetEvent]
+ * @returns {Array<{
+ *   id: string,
+ *   teamName: string,
+ *   playerName: string,
+ *   playerId: string,
+ *   playerScore: number | null,
+ *   scoresByEvent?: Record<number, number>,
+ * }>}
+ */
+export function parseExcelRowsToPlayers(rows, targetEvent = null) {
   if (!Array.isArray(rows) || rows.length <= 1) {
     return [];
+  }
+
+  const headerRow = Array.isArray(rows[0]) ? rows[0] : [];
+  const gwColumns = [];
+  for (let colIndex = 0; colIndex < headerRow.length; colIndex += 1) {
+    const gw = extractGameweekFromHeader(headerRow[colIndex]);
+    if (gw !== null && !gwColumns.some((item) => item.gw === gw)) {
+      gwColumns.push({ colIndex, gw });
+    }
   }
 
   const players = [];
@@ -32,7 +119,25 @@ export function parseExcelRowsToPlayers(rows) {
     const teamName = cleanCellString(row[0]);
     const playerName = cleanCellString(row[1]);
     const playerId = cleanCellString(row[2]);
-    const playerScore = parseCellScore(row[3]);
+    const baseScore = parseCellScore(row[3]);
+
+    /** @type {Record<number, number> | null} */
+    let scoresByEvent = null;
+    if (gwColumns.length > 0) {
+      for (const { colIndex, gw } of gwColumns) {
+        const parsedGwScore = parseCellScore(row[colIndex]);
+        if (parsedGwScore !== null) {
+          if (!scoresByEvent) {
+            scoresByEvent = {};
+          }
+          scoresByEvent[gw] = parsedGwScore;
+        }
+      }
+    }
+
+    const playerScore = scoresByEvent
+      ? resolvePlayerScoreForEvent({ playerScore: baseScore, scoresByEvent }, targetEvent)
+      : baseScore;
 
     // Skip completely empty rows or rows without team/player names
     if (!teamName && !playerName && !playerId && playerScore === null) {
@@ -42,13 +147,17 @@ export function parseExcelRowsToPlayers(rows) {
       continue;
     }
 
-    players.push({
+    const playerObj = {
       id: `player-${rowIndex}-${playerId || playerName}`,
       teamName,
       playerName,
       playerId: playerId || '-',
       playerScore,
-    });
+    };
+    if (scoresByEvent) {
+      playerObj.scoresByEvent = scoresByEvent;
+    }
+    players.push(playerObj);
   }
 
   return players;

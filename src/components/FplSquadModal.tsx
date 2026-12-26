@@ -18,6 +18,8 @@ import {
 interface FplSquadModalProps {
   player: PlayerItem | null;
   players?: readonly PlayerItem[];
+  activeGameweek?: number;
+  onGameweekResolved?: (gameweek: number) => void;
   onClose: () => void;
 }
 
@@ -334,7 +336,13 @@ function PitchPlayerTile({
   );
 }
 
-export function FplSquadModal({ player, players = [], onClose }: FplSquadModalProps) {
+export function FplSquadModal({
+  player,
+  players = [],
+  activeGameweek = DEFAULT_FPL_EVENT,
+  onGameweekResolved,
+  onClose,
+}: FplSquadModalProps) {
   const [squad, setSquad] = useState<FplSquadData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -350,7 +358,7 @@ export function FplSquadModal({ player, players = [], onClose }: FplSquadModalPr
 
       const result = await fetchFplSquadData(
         targetPlayer.playerId,
-        DEFAULT_FPL_EVENT,
+        activeGameweek,
         undefined,
         undefined,
         true,
@@ -361,7 +369,7 @@ export function FplSquadModal({ player, players = [], onClose }: FplSquadModalPr
       );
       return result;
     },
-    [players],
+    [activeGameweek, players],
   );
 
   useEffect(() => {
@@ -381,6 +389,16 @@ export function FplSquadModal({ player, players = [], onClose }: FplSquadModalPr
       }
       if (result.squad) {
         setSquad(result.squad);
+        const resolvedGw = result.squad.gameweek ?? result.squad.event;
+        if (
+          onGameweekResolved &&
+          typeof resolvedGw === 'number' &&
+          Number.isInteger(resolvedGw) &&
+          resolvedGw >= 1 &&
+          resolvedGw <= 38
+        ) {
+          onGameweekResolved(resolvedGw);
+        }
         setPreviewNotice(result.previewNotice ?? null);
         setErrorMessage(null);
       } else {
@@ -388,7 +406,7 @@ export function FplSquadModal({ player, players = [], onClose }: FplSquadModalPr
         setPreviewNotice(null);
         setErrorMessage(
           result.errorMessage ??
-            `لا توجد تشكيلة متاحة لهذا اللاعب في الجولة ${DEFAULT_FPL_EVENT}.`,
+            `لا توجد تشكيلة متاحة لهذا اللاعب في الجولة ${activeGameweek}.`,
         );
       }
       setIsLoading(false);
@@ -397,7 +415,7 @@ export function FplSquadModal({ player, players = [], onClose }: FplSquadModalPr
     return () => {
       active = false;
     };
-  }, [player, reloadNonce, loadSquad]);
+  }, [player, reloadNonce, loadSquad, activeGameweek, onGameweekResolved]);
 
   useEffect(() => {
     if (!player) {
@@ -496,13 +514,14 @@ export function FplSquadModal({ player, players = [], onClose }: FplSquadModalPr
                   </span>
                   <span aria-hidden="true" className="hidden sm:inline">·</span>
                   <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                    <span>GW {squad?.event ?? DEFAULT_FPL_EVENT}</span>
+                    <span>GW {squad?.gameweek ?? squad?.event ?? activeGameweek}</span>
                     <span aria-hidden="true">·</span>
                     <span data-testid="fpl-header-points" className="font-bold text-[#FFD60A]">
                       {resolveExcelManagerPoints({
                         entryId: player.playerId,
                         selectedPlayer: player,
                         players,
+                        event: squad?.gameweek ?? squad?.event ?? activeGameweek,
                       })}{' '}
                       pts
                     </span>
@@ -523,7 +542,7 @@ export function FplSquadModal({ player, players = [], onClose }: FplSquadModalPr
                     aria-hidden="true"
                   />
                   <p dir="rtl" className="text-sm font-bold text-[#0F172A]">
-                    جاري تحميل تشكيلة FPL للجولة {DEFAULT_FPL_EVENT}...
+                    جاري تحميل تشكيلة FPL للجولة {activeGameweek}...
                   </p>
                 </div>
               ) : errorMessage ? (

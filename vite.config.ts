@@ -38,6 +38,11 @@ function localNetlifyFunctionsPlugin(): Plugin {
           reqPath === '/.netlify/functions/standings'
         ) {
           fnRelativePath = 'netlify/functions/standings.js';
+        } else if (
+          reqPath === '/api/current-gameweek' ||
+          reqPath === '/.netlify/functions/current-gameweek'
+        ) {
+          fnRelativePath = 'netlify/functions/current-gameweek.js';
         }
 
         if (!fnRelativePath) {

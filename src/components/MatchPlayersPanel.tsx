@@ -12,6 +12,7 @@ import {
 interface MatchPlayersPanelProps {
   match: MatchItem;
   players: readonly PlayerItem[];
+  activeGameweek?: number;
   isLoading: boolean;
   selectedPlayerId: string | null;
   onSelectPlayer: (player: PlayerItem) => void;
@@ -47,12 +48,14 @@ function SmallTeamBadge({ team }: { team: TeamInfo }) {
 function TeamPlayersColumn({
   team,
   players,
+  activeGameweek,
   accentColor,
   selectedPlayerId,
   onSelectPlayer,
 }: {
   team: TeamInfo;
   players: readonly PlayerItem[];
+  activeGameweek: number;
   accentColor: 'red' | 'blue';
   selectedPlayerId: string | null;
   onSelectPlayer: (player: PlayerItem) => void;
@@ -92,7 +95,7 @@ function TeamPlayersColumn({
                   type="button"
                   dir="ltr"
                   onClick={() => onSelectPlayer(player)}
-                  aria-label={`${player.playerName} (ID ${player.playerId}) — View GW${DEFAULT_FPL_EVENT} FPL squad`}
+                  aria-label={`${player.playerName} (ID ${player.playerId}) — View GW${activeGameweek} FPL squad`}
                   className={`flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#0038C7] ${
                     isSelected
                       ? 'bg-[#DCE7FF] hover:bg-[#D0DFFF]'
@@ -135,6 +138,7 @@ function TeamPlayersColumn({
 export function MatchPlayersPanel({
   match,
   players,
+  activeGameweek = DEFAULT_FPL_EVENT,
   isLoading,
   selectedPlayerId,
   onSelectPlayer,
@@ -178,6 +182,7 @@ export function MatchPlayersPanel({
       <TeamPlayersColumn
         team={match.homeTeam}
         players={homePlayers}
+        activeGameweek={activeGameweek}
         accentColor="red"
         selectedPlayerId={selectedPlayerId}
         onSelectPlayer={onSelectPlayer}
@@ -187,6 +192,7 @@ export function MatchPlayersPanel({
       <TeamPlayersColumn
         team={match.awayTeam}
         players={awayPlayers}
+        activeGameweek={activeGameweek}
         accentColor="blue"
         selectedPlayerId={selectedPlayerId}
         onSelectPlayer={onSelectPlayer}

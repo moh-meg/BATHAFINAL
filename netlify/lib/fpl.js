@@ -38,6 +38,14 @@ export function validateEntryId(rawEntryId) {
   return cleaned;
 }
 
+export function isAutoEventRequest(rawEventId) {
+  if (rawEventId === null || rawEventId === undefined) {
+    return true;
+  }
+  const cleaned = String(rawEventId).trim().toLowerCase();
+  return cleaned === '' || cleaned === 'auto';
+}
+
 export function validateEventId(rawEventId, fallback = DEFAULT_FPL_EVENT) {
   if (rawEventId === null || rawEventId === undefined || String(rawEventId).trim() === '') {
     return fallback;
@@ -51,6 +59,75 @@ export function validateEventId(rawEventId, fallback = DEFAULT_FPL_EVENT) {
     return null;
   }
   return numeric;
+}
+
+function parseValidEventIdNumber(value) {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 38) {
+    return value;
+  }
+  if (typeof value === 'string' && /^\d{1,2}$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 38) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+/**
+ * Determines the active FPL gameweek from a `bootstrap-static` payload.
+ * Priority:
+ * 1. Event where `is_current === true`
+ * 2. First event where `is_next === true`
+ * 3. Highest event `id` where `data_checked === true`
+ * 4. `fallback` (default: `DEFAULT_FPL_EVENT`)
+ *
+ * @param {any} bootstrapPayload
+ * @param {number | null} [fallback]
+ * @returns {number | null}
+ */
+export function resolveActiveGameweekFromBootstrap(
+  bootstrapPayload,
+  fallback = DEFAULT_FPL_EVENT,
+) {
+  const events = Array.isArray(bootstrapPayload?.events) ? bootstrapPayload.events : [];
+  if (events.length === 0) {
+    return fallback;
+  }
+
+  for (const ev of events) {
+    if (ev && ev.is_current === true) {
+      const id = parseValidEventIdNumber(ev.id);
+      if (id !== null) {
+        return id;
+      }
+    }
+  }
+
+  for (const ev of events) {
+    if (ev && ev.is_next === true) {
+      const id = parseValidEventIdNumber(ev.id);
+      if (id !== null) {
+        return id;
+      }
+    }
+  }
+
+  let highestChecked = null;
+  for (const ev of events) {
+    if (ev && ev.data_checked === true) {
+      const id = parseValidEventIdNumber(ev.id);
+      if (id !== null && (highestChecked === null || id > highestChecked)) {
+        highestChecked = id;
+      }
+    }
+  }
+
+  if (highestChecked !== null) {
+    return highestChecked;
+  }
+
+  return fallback;
 }
 
 export function mapElementTypeToPosition(elementType) {
@@ -326,7 +403,9 @@ export function buildBootstrapMaps(bootstrapPayload) {
     });
   }
 
-  return { elementsById, teamsById, teamNamesById, teamCodesById };
+  const currentEvent = resolveActiveGameweekFromBootstrap(bootstrapPayload, null);
+
+  return { elementsById, teamsById, teamNamesById, teamCodesById, currentEvent };
 }
 
 export function buildLiveStatsMap(livePayload) {
@@ -714,6 +793,41 @@ export async function fetchBootstrapMapsWithCache(
   return payload;
 }
 
+/**
+ * Resolves the active FPL gameweek using the cached `bootstrap-static` response
+ * (10-minute TTL). Falls back safely to `DEFAULT_FPL_EVENT` when upstream is unavailable.
+ *
+ * @param {number} [nowMs]
+ * @param {typeof fetch} [fetcher]
+ * @returns {Promise<{ gameweek: number, event: number, source: 'fpl' | 'fallback', updatedAt: string }>}
+ */
+export async function resolveCurrentFplEventWithCache(
+  nowMs = Date.now(),
+  fetcher = fetch,
+) {
+  try {
+    const bootstrapMaps = await fetchBootstrapMapsWithCache(nowMs, fetcher);
+    const detected = parseValidEventIdNumber(bootstrapMaps?.currentEvent);
+    if (detected !== null) {
+      return {
+        gameweek: detected,
+        event: detected,
+        source: 'fpl',
+        updatedAt: new Date(nowMs).toISOString(),
+      };
+    }
+  } catch {
+    // Fall through to safe fallback when FPL bootstrap-static is unreachable
+  }
+
+  return {
+    gameweek: DEFAULT_FPL_EVENT,
+    event: DEFAULT_FPL_EVENT,
+    source: 'fallback',
+    updatedAt: new Date(nowMs).toISOString(),
+  };
+}
+
 export async function fetchEventLiveStatsWithCache(
   event = DEFAULT_FPL_EVENT,
   nowMs = Date.now(),
@@ -825,19 +939,30 @@ export async function fetchEventFixturesWithCache(
   }
 }
 
-export async function fetchFplSquadFromApi(entryId, event = DEFAULT_FPL_EVENT, fetcher = fetch) {
+/**
+ * @param {string} entryId
+ * @param {number | null | undefined} [event]
+ * @param {typeof fetch} [fetcher]
+ */
+export async function fetchFplSquadFromApi(entryId, event = null, fetcher = fetch) {
   const validEntryId = validateEntryId(entryId);
   if (!validEntryId) {
     throw new FplUpstreamError(400, 'INVALID_ENTRY_ID', 'Invalid or missing FPL manager ID.');
   }
 
-  const validEvent = validateEventId(event);
+  const nowMs = Date.now();
+  let validEvent;
+  if (isAutoEventRequest(event)) {
+    const resolved = await resolveCurrentFplEventWithCache(nowMs, fetcher);
+    validEvent = resolved.gameweek;
+  } else {
+    validEvent = validateEventId(event, null);
+  }
   if (!validEvent) {
     throw new FplUpstreamError(400, 'INVALID_EVENT', 'Invalid FPL gameweek.');
   }
 
   const picksUrl = `${FPL_API_ORIGIN}/api/entry/${encodeURIComponent(validEntryId)}/event/${validEvent}/picks/`;
-  const nowMs = Date.now();
 
   const [picksResponse, bootstrapMaps, liveStatsMap, fixturesPayload] = await Promise.all([
     fetcher(picksUrl, { headers: FPL_REQUEST_HEADERS }),
@@ -889,6 +1014,12 @@ export async function fetchFplSquadFromApi(entryId, event = DEFAULT_FPL_EVENT, f
   return squad;
 }
 
+/**
+ * @param {string | number} entryId
+ * @param {number} [event]
+ * @param {number} [nowMs]
+ * @param {(entryId: string, event?: number) => Promise<any>} [loader]
+ */
 export async function getFplSquadWithCache(
   entryId,
   event = DEFAULT_FPL_EVENT,

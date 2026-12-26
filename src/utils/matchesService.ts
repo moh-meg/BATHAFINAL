@@ -1,4 +1,5 @@
 import type {
+  CurrentGameweekFetchResult,
   FplPositionLabel,
   FplSquadData,
   FplSquadErrorCode,
@@ -47,7 +48,13 @@ export const DEFAULT_STANDINGS_ENDPOINTS = [
   '/.netlify/functions/standings',
 ] as const;
 
+export const DEFAULT_CURRENT_GAMEWEEK_ENDPOINTS = [
+  '/api/current-gameweek',
+  '/.netlify/functions/current-gameweek',
+] as const;
+
 export const DEFAULT_FPL_EVENT = 15;
+export const FPL_BOOTSTRAP_CACHE_TTL_MS = 10 * 60 * 1000;
 export const PRELIMINARY_ROUND_TOUR = 'الدور التمهيدي';
 export const STANDINGS_SHEET_NAME = 'Sheet2';
 
@@ -562,6 +569,97 @@ export function formatPlayerScore(score: number | null | undefined): string {
   return '-';
 }
 
+function parseValidGameweekNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 38) {
+    return value;
+  }
+  if (typeof value === 'string' && /^\d{1,2}$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 38) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+function extractGameweekFromHeaderClient(rawHeader: unknown): number | null {
+  if (rawHeader === null || rawHeader === undefined) {
+    return null;
+  }
+  const header = String(rawHeader).trim();
+  if (!header) {
+    return null;
+  }
+  const match = header.match(
+    /(?:^|[\s_\-/(])(?:gw|gameweek|week|جولة|الجولة)[\s_\-]*(\d{1,2})(?:$|[\s_\-/])/i,
+  );
+  if (!match) {
+    return null;
+  }
+  return parseValidGameweekNumber(match[1]);
+}
+
+function normalizeScoresByEvent(raw: unknown): Record<number, number> | undefined {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  let result: Record<number, number> | undefined;
+  for (const [key, value] of Object.entries(raw)) {
+    const gw = parseValidGameweekNumber(key);
+    const score = normalizeScore(value);
+    if (gw !== null && score !== null) {
+      if (!result) {
+        result = {};
+      }
+      result[gw] = score;
+    }
+  }
+  return result;
+}
+
+export function resolvePlayerScoreForEventClient(
+  player: Pick<PlayerItem, 'playerScore' | 'scoresByEvent'> | null | undefined,
+  targetEvent?: number | null,
+): number | null {
+  if (!player) {
+    return null;
+  }
+  const scoresByEvent = player.scoresByEvent;
+  if (scoresByEvent && typeof scoresByEvent === 'object') {
+    const entries = Object.entries(scoresByEvent)
+      .map(([gwKey, val]): [number | null, number] => [parseValidGameweekNumber(gwKey), val])
+      .filter(
+        (entry): entry is [number, number] =>
+          entry[0] !== null && typeof entry[1] === 'number' && Number.isFinite(entry[1]),
+      )
+      .sort((a, b) => a[0] - b[0]);
+
+    if (entries.length > 0) {
+      const requested = parseValidGameweekNumber(targetEvent);
+      if (requested !== null) {
+        const exact = entries.find(([gw]) => gw === requested);
+        if (exact) {
+          return exact[1];
+        }
+        let closestLower: [number, number] | null = null;
+        for (const entry of entries) {
+          if (entry[0] < requested) {
+            closestLower = entry;
+          }
+        }
+        if (closestLower) {
+          return closestLower[1];
+        }
+      }
+      return entries[entries.length - 1][1];
+    }
+  }
+
+  return typeof player.playerScore === 'number' && Number.isFinite(player.playerScore)
+    ? player.playerScore
+    : null;
+}
+
 export function normalizePlayersResponse(raw: unknown): PlayerItem[] | null {
   const list = Array.isArray(raw)
     ? raw
@@ -592,7 +690,8 @@ export function normalizePlayersResponse(raw: unknown): PlayerItem[] | null {
       continue;
     }
 
-    normalized.push({
+    const scoresByEvent = normalizeScoresByEvent(item.scoresByEvent);
+    const playerItem: PlayerItem = {
       id:
         typeof item.id === 'string' && item.id.trim()
           ? item.id.trim()
@@ -601,15 +700,31 @@ export function normalizePlayersResponse(raw: unknown): PlayerItem[] | null {
       playerName,
       playerId: playerId || '-',
       playerScore: normalizeScore(item.playerScore),
-    });
+    };
+    if (scoresByEvent) {
+      playerItem.scoresByEvent = scoresByEvent;
+    }
+    normalized.push(playerItem);
   }
 
   return normalized;
 }
 
-export function parsePlayersWorkbookRows(rows: unknown[][]): PlayerItem[] {
+export function parsePlayersWorkbookRows(
+  rows: unknown[][],
+  targetEvent?: number | null,
+): PlayerItem[] {
   if (!Array.isArray(rows) || rows.length <= 1) {
     return [];
+  }
+
+  const headerRow = Array.isArray(rows[0]) ? rows[0] : [];
+  const gwColumns: Array<{ colIndex: number; gw: number }> = [];
+  for (let colIndex = 0; colIndex < headerRow.length; colIndex += 1) {
+    const gw = extractGameweekFromHeaderClient(headerRow[colIndex]);
+    if (gw !== null && !gwColumns.some((item) => item.gw === gw)) {
+      gwColumns.push({ colIndex, gw });
+    }
   }
 
   const players: PlayerItem[] = [];
@@ -619,7 +734,24 @@ export function parsePlayersWorkbookRows(rows: unknown[][]): PlayerItem[] {
     const teamName = row[0] !== null && row[0] !== undefined ? String(row[0]).trim() : '';
     const playerName = row[1] !== null && row[1] !== undefined ? String(row[1]).trim() : '';
     const playerId = row[2] !== null && row[2] !== undefined ? String(row[2]).trim() : '';
-    const playerScore = normalizeScore(row[3]);
+    const baseScore = normalizeScore(row[3]);
+
+    let scoresByEvent: Record<number, number> | undefined;
+    if (gwColumns.length > 0) {
+      for (const { colIndex, gw } of gwColumns) {
+        const parsedGwScore = normalizeScore(row[colIndex]);
+        if (parsedGwScore !== null) {
+          if (!scoresByEvent) {
+            scoresByEvent = {};
+          }
+          scoresByEvent[gw] = parsedGwScore;
+        }
+      }
+    }
+
+    const playerScore = scoresByEvent
+      ? resolvePlayerScoreForEventClient({ playerScore: baseScore, scoresByEvent }, targetEvent)
+      : baseScore;
 
     if (!teamName && !playerName && !playerId && playerScore === null) {
       continue;
@@ -628,13 +760,17 @@ export function parsePlayersWorkbookRows(rows: unknown[][]): PlayerItem[] {
       continue;
     }
 
-    players.push({
+    const playerItem: PlayerItem = {
       id: `player-${rowIndex}-${playerId || playerName}`,
       teamName,
       playerName,
       playerId: playerId || '-',
       playerScore,
-    });
+    };
+    if (scoresByEvent) {
+      playerItem.scoresByEvent = scoresByEvent;
+    }
+    players.push(playerItem);
   }
 
   return players;
@@ -809,10 +945,14 @@ export interface FplTeamFixtureStatus {
 let cachedBootstrapElements: Map<number, BootstrapElementLookup> | null = null;
 let cachedBootstrapTeamsById: Map<number, string> | null = null;
 let cachedBootstrapTeamCodesById: Map<number, number> | null = null;
+let cachedBootstrapCurrentEvent: number | null = null;
+let cachedBootstrapAt = 0;
+let cachedCurrentGameweek: { result: CurrentGameweekFetchResult; cachedAt: number } | null = null;
 let inFlightBootstrapPromise: Promise<{
   lookup: Map<number, BootstrapElementLookup>;
   teamsById: Map<number, string>;
   teamCodesById: Map<number, number>;
+  currentEvent: number | null;
 }> | null = null;
 const cachedEventLiveStats = new Map<number, Map<number, FplLivePlayerStats>>();
 const inFlightLiveStatsPromises = new Map<number, Promise<Map<number, FplLivePlayerStats>>>();
@@ -824,12 +964,165 @@ export function resetFplClientCachesForTests(): void {
   cachedBootstrapElements = null;
   cachedBootstrapTeamsById = null;
   cachedBootstrapTeamCodesById = null;
+  cachedBootstrapCurrentEvent = null;
+  cachedBootstrapAt = 0;
+  cachedCurrentGameweek = null;
   inFlightBootstrapPromise = null;
   cachedEventLiveStats.clear();
   inFlightLiveStatsPromises.clear();
   cachedEventFixtures.clear();
   inFlightFixturesPromises.clear();
   cachedClientSquads.clear();
+}
+
+/**
+ * Determines the active FPL gameweek from a `bootstrap-static` payload.
+ * Priority: is_current === true -> first is_next === true -> highest id with data_checked === true -> fallback.
+ */
+export function resolveActiveGameweekFromBootstrapClient(
+  bootstrapPayload: unknown,
+  fallback: number | null = DEFAULT_FPL_EVENT,
+): number | null {
+  if (!isRecord(bootstrapPayload) || !Array.isArray(bootstrapPayload.events)) {
+    return fallback;
+  }
+  const events = bootstrapPayload.events;
+  if (events.length === 0) {
+    return fallback;
+  }
+
+  for (const ev of events) {
+    if (isRecord(ev) && ev.is_current === true) {
+      const id = parseValidGameweekNumber(ev.id);
+      if (id !== null) {
+        return id;
+      }
+    }
+  }
+
+  for (const ev of events) {
+    if (isRecord(ev) && ev.is_next === true) {
+      const id = parseValidGameweekNumber(ev.id);
+      if (id !== null) {
+        return id;
+      }
+    }
+  }
+
+  let highestChecked: number | null = null;
+  for (const ev of events) {
+    if (isRecord(ev) && ev.data_checked === true) {
+      const id = parseValidGameweekNumber(ev.id);
+      if (id !== null && (highestChecked === null || id > highestChecked)) {
+        highestChecked = id;
+      }
+    }
+  }
+
+  return highestChecked ?? fallback;
+}
+
+export async function fetchCurrentGameweekData(
+  endpoints: readonly string[] = DEFAULT_CURRENT_GAMEWEEK_ENDPOINTS,
+  fetcher: FetchLike | undefined = typeof fetch === 'function' ? fetch : undefined,
+  options?: { bypassCache?: boolean; nowMs?: number },
+): Promise<CurrentGameweekFetchResult> {
+  const nowMs = options?.nowMs ?? Date.now();
+  if (
+    !options?.bypassCache &&
+    cachedCurrentGameweek &&
+    nowMs - cachedCurrentGameweek.cachedAt < FPL_BOOTSTRAP_CACHE_TTL_MS
+  ) {
+    return cachedCurrentGameweek.result;
+  }
+
+  const updatedAt = new Date(nowMs).toISOString();
+  if (!fetcher) {
+    return {
+      gameweek: DEFAULT_FPL_EVENT,
+      event: DEFAULT_FPL_EVENT,
+      source: 'fallback',
+      updatedAt,
+    };
+  }
+
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetcher(endpoint, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) {
+        continue;
+      }
+      const contentType = (response.headers?.get('content-type') ?? '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        continue;
+      }
+      let payload: unknown = null;
+      if (typeof response.text === 'function') {
+        const rawText = (await response.text()).trim();
+        if (!rawText || rawText.startsWith('<')) {
+          continue;
+        }
+        payload = JSON.parse(rawText);
+      } else if (typeof response.json === 'function') {
+        payload = await response.json();
+      }
+      if (isRecord(payload)) {
+        const detected = parseValidGameweekNumber(payload.gameweek ?? payload.event);
+        if (detected !== null) {
+          const result: CurrentGameweekFetchResult = {
+            gameweek: detected,
+            event: detected,
+            source: payload.source === 'fallback' ? 'fallback' : 'api',
+            updatedAt:
+              typeof payload.updatedAt === 'string' && payload.updatedAt.trim()
+                ? payload.updatedAt
+                : updatedAt,
+          };
+          cachedCurrentGameweek = { result, cachedAt: nowMs };
+          return result;
+        }
+      }
+    } catch {
+      // Try next endpoint or direct bootstrap-static
+    }
+  }
+
+  try {
+    const response = await fetcher(`${FPL_API_BASE}/bootstrap-static/`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (response.ok) {
+      let payload: unknown = null;
+      if (typeof response.text === 'function') {
+        payload = JSON.parse(await response.text());
+      } else if (typeof response.json === 'function') {
+        payload = await response.json();
+      }
+      const detected = resolveActiveGameweekFromBootstrapClient(payload, null);
+      if (detected !== null) {
+        const result: CurrentGameweekFetchResult = {
+          gameweek: detected,
+          event: detected,
+          source: 'direct',
+          updatedAt,
+        };
+        cachedCurrentGameweek = { result, cachedAt: nowMs };
+        return result;
+      }
+    }
+  } catch {
+    // Blocked by CORS or network error inside preview sandbox
+  }
+
+  const fallbackResult: CurrentGameweekFetchResult = {
+    gameweek: DEFAULT_FPL_EVENT,
+    event: DEFAULT_FPL_EVENT,
+    source: 'fallback',
+    updatedAt,
+  };
+  return fallbackResult;
 }
 
 export function getCachedFplSquadClient(
@@ -1679,6 +1972,7 @@ export function resolveExcelManagerPoints(input: {
   entryId?: string | number | null;
   selectedPlayer?: PlayerItem | null;
   players?: readonly PlayerItem[];
+  event?: number | null;
 }): number {
   const targetId =
     input.entryId !== null && input.entryId !== undefined
@@ -1690,9 +1984,8 @@ export function resolveExcelManagerPoints(input: {
   if (targetId && list.length > 0) {
     const byId = list.find((item) => item.playerId.trim() === targetId);
     if (byId) {
-      return typeof byId.playerScore === 'number' && Number.isFinite(byId.playerScore)
-        ? byId.playerScore
-        : 0;
+      const resolved = resolvePlayerScoreForEventClient(byId, input.event);
+      return typeof resolved === 'number' && Number.isFinite(resolved) ? resolved : 0;
     }
   }
 
@@ -1707,18 +2000,14 @@ export function resolveExcelManagerPoints(input: {
       return selectedTeam ? item.teamName.trim().toLowerCase() === selectedTeam : true;
     });
     if (byName) {
-      return typeof byName.playerScore === 'number' && Number.isFinite(byName.playerScore)
-        ? byName.playerScore
-        : 0;
+      const resolved = resolvePlayerScoreForEventClient(byName, input.event);
+      return typeof resolved === 'number' && Number.isFinite(resolved) ? resolved : 0;
     }
   }
 
-  if (
-    input.selectedPlayer &&
-    typeof input.selectedPlayer.playerScore === 'number' &&
-    Number.isFinite(input.selectedPlayer.playerScore)
-  ) {
-    return input.selectedPlayer.playerScore;
+  if (input.selectedPlayer) {
+    const resolved = resolvePlayerScoreForEventClient(input.selectedPlayer, input.event);
+    return typeof resolved === 'number' && Number.isFinite(resolved) ? resolved : 0;
   }
 
   return 0;
@@ -1732,6 +2021,7 @@ export function applyExcelPointsToSquad(
     entryId: squad.entryId,
     selectedPlayer: excelContext?.selectedPlayer,
     players: excelContext?.players,
+    event: squad.gameweek ?? squad.event,
   });
 
   return {
@@ -2066,9 +2356,13 @@ export function normalizeFplSquadResponse(raw: unknown): FplSquadData | null {
     return null;
   }
 
+  const resolvedEvent =
+    parseValidGameweekNumber(raw.gameweek ?? raw.event) ?? DEFAULT_FPL_EVENT;
+
   return {
     entryId,
-    event: typeof raw.event === 'number' && Number.isFinite(raw.event) ? raw.event : DEFAULT_FPL_EVENT,
+    event: resolvedEvent,
+    gameweek: resolvedEvent,
     activeChip: typeof raw.activeChip === 'string' ? raw.activeChip : null,
     eventPoints:
       typeof raw.eventPoints === 'number' && Number.isFinite(raw.eventPoints)
@@ -2200,6 +2494,7 @@ export function buildPreviewFallbackSquad(
     entryId: requestedEntryId,
     selectedPlayer: excelContext?.selectedPlayer,
     players: excelContext?.players,
+    event,
   });
   const assembled = assembleFplSquadClient(
     '122',
@@ -2233,29 +2528,33 @@ function getFplFriendlyErrorMessage(code: FplSquadErrorCode, event: number = DEF
 
 export async function fetchFplSquadData(
   rawEntryId: string,
-  event: number = DEFAULT_FPL_EVENT,
+  event: number | null | undefined = null,
   endpoints: readonly string[] = DEFAULT_FPL_SQUAD_ENDPOINTS,
   fetcher: FetchLike | undefined = typeof fetch === 'function' ? fetch : undefined,
   enablePreviewFallback: boolean = true,
   excelContext?: ExcelPointsContext,
 ): Promise<FplSquadFetchResult> {
+  const explicitEvent = parseValidGameweekNumber(event);
+  const initialEventLabel = explicitEvent ?? DEFAULT_FPL_EVENT;
   const entryId = isValidFplEntryId(rawEntryId);
   if (!entryId) {
     return {
       squad: null,
       source: 'error',
       errorCode: 'INVALID_ENTRY_ID',
-      errorMessage: getFplFriendlyErrorMessage('INVALID_ENTRY_ID', event),
+      errorMessage: getFplFriendlyErrorMessage('INVALID_ENTRY_ID', initialEventLabel),
     };
   }
 
-  const cacheKey = `${entryId}:${event}`;
-  const cached = cachedClientSquads.get(cacheKey);
-  if (cached && Date.now() - cached.cachedAt < FPL_CLIENT_CACHE_TTL_MS) {
-    return {
-      squad: applyExcelPointsToSquad(cached.squad, excelContext),
-      source: 'api',
-    };
+  const cacheKey = explicitEvent !== null ? `${entryId}:${explicitEvent}` : null;
+  if (cacheKey) {
+    const cached = cachedClientSquads.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAt < FPL_CLIENT_CACHE_TTL_MS) {
+      return {
+        squad: applyExcelPointsToSquad(cached.squad, excelContext),
+        source: 'api',
+      };
+    }
   }
 
   if (!fetcher) {
@@ -2263,7 +2562,7 @@ export async function fetchFplSquadData(
       squad: null,
       source: 'error',
       errorCode: 'UPSTREAM_UNAVAILABLE',
-      errorMessage: getFplFriendlyErrorMessage('UPSTREAM_UNAVAILABLE', event),
+      errorMessage: getFplFriendlyErrorMessage('UPSTREAM_UNAVAILABLE', initialEventLabel),
     };
   }
 
@@ -2272,7 +2571,8 @@ export async function fetchFplSquadData(
   for (const endpoint of endpoints) {
     try {
       const separator = endpoint.includes('?') ? '&' : '?';
-      const url = `${endpoint}${separator}entryId=${encodeURIComponent(entryId)}&event=${event}`;
+      const eventParam = explicitEvent !== null ? `&event=${explicitEvent}` : '';
+      const url = `${endpoint}${separator}entryId=${encodeURIComponent(entryId)}${eventParam}`;
       const response = await fetcher(url, {
         headers: { Accept: 'application/json' },
       });
@@ -2297,7 +2597,7 @@ export async function fetchFplSquadData(
         const normalized = normalizeFplSquadResponse(payload);
         if (normalized) {
           const squad = applyExcelPointsToSquad(normalized, excelContext);
-          cachedClientSquads.set(cacheKey, { squad, cachedAt: Date.now() });
+          cachedClientSquads.set(`${entryId}:${squad.event}`, { squad, cachedAt: Date.now() });
           return { squad, source: 'api' };
         }
         continue;
@@ -2309,7 +2609,7 @@ export async function fetchFplSquadData(
             squad: null,
             source: 'error',
             errorCode: 'INVALID_ENTRY_ID',
-            errorMessage: getFplFriendlyErrorMessage('INVALID_ENTRY_ID', event),
+            errorMessage: getFplFriendlyErrorMessage('INVALID_ENTRY_ID', initialEventLabel),
           };
         }
         if (payload.errorCode === 'NOT_FOUND' || payload.errorCode === 'NO_PICKS') {
@@ -2317,7 +2617,7 @@ export async function fetchFplSquadData(
             squad: null,
             source: 'error',
             errorCode: payload.errorCode,
-            errorMessage: getFplFriendlyErrorMessage(payload.errorCode, event),
+            errorMessage: getFplFriendlyErrorMessage(payload.errorCode, initialEventLabel),
           };
         }
         serverErrorCode = 'UPSTREAM_UNAVAILABLE';
@@ -2327,10 +2627,22 @@ export async function fetchFplSquadData(
     }
   }
 
+  const resolvedEvent =
+    explicitEvent ??
+    (cachedBootstrapCurrentEvent && Date.now() - cachedBootstrapAt < FPL_BOOTSTRAP_CACHE_TTL_MS
+      ? cachedBootstrapCurrentEvent
+      : DEFAULT_FPL_EVENT);
+
   // Client-side direct FPL API fallback (picks + live player points from FPL; header points strictly from Excel)
   try {
+    let targetEvent = resolvedEvent;
+    if (explicitEvent === null) {
+      const detected = await fetchCurrentGameweekData([], fetcher);
+      targetEvent = detected.gameweek;
+    }
+
     const picksResp = await fetcher(
-      `${FPL_API_BASE}/entry/${encodeURIComponent(entryId)}/event/${event}/picks/`,
+      `${FPL_API_BASE}/entry/${encodeURIComponent(entryId)}/event/${targetEvent}/picks/`,
       { headers: { Accept: 'application/json' } },
     );
 
@@ -2339,7 +2651,7 @@ export async function fetchFplSquadData(
         squad: null,
         source: 'error',
         errorCode: 'NOT_FOUND',
-        errorMessage: getFplFriendlyErrorMessage('NOT_FOUND', event),
+        errorMessage: getFplFriendlyErrorMessage('NOT_FOUND', targetEvent),
       };
     }
 
@@ -2351,53 +2663,64 @@ export async function fetchFplSquadData(
         picksPayload = await picksResp.json();
       }
 
-      const bootstrapPromise =
-        cachedBootstrapElements && cachedBootstrapTeamsById && cachedBootstrapTeamCodesById
-          ? Promise.resolve({
-              lookup: cachedBootstrapElements,
-              teamsById: cachedBootstrapTeamsById,
-              teamCodesById: cachedBootstrapTeamCodesById,
-            })
-          : (inFlightBootstrapPromise ??
-              (inFlightBootstrapPromise = fetcher(`${FPL_API_BASE}/bootstrap-static/`, {
-                headers: { Accept: 'application/json' },
-              })
-                .then(async (bsResp) => {
-                  if (!bsResp.ok) {
-                    return {
-                      lookup: new Map<number, BootstrapElementLookup>(),
-                      teamsById: new Map<number, string>(),
-                      teamCodesById: new Map<number, number>(),
-                    };
-                  }
-                  const bsPayload =
-                    typeof bsResp.text === 'function'
-                      ? JSON.parse(await bsResp.text())
-                      : typeof bsResp.json === 'function'
-                        ? await bsResp.json()
-                        : null;
-                  const lookup = buildFplBootstrapLookupClient(bsPayload);
-                  const teamsById = buildFplTeamShortMapClient(bsPayload);
-                  const teamCodesById = buildFplTeamCodeMapClient(bsPayload);
-                  cachedBootstrapElements = lookup;
-                  cachedBootstrapTeamsById = teamsById;
-                  cachedBootstrapTeamCodesById = teamCodesById;
-                  return { lookup, teamsById, teamCodesById };
-                })
-                .catch(() => ({
-                  lookup: new Map<number, BootstrapElementLookup>(),
-                  teamsById: new Map<number, string>(),
-                  teamCodesById: new Map<number, number>(),
-                }))
-                .finally(() => {
-                  inFlightBootstrapPromise = null;
-                })));
+      const bootstrapFresh =
+        cachedBootstrapElements &&
+        cachedBootstrapTeamsById &&
+        cachedBootstrapTeamCodesById &&
+        Date.now() - cachedBootstrapAt < FPL_BOOTSTRAP_CACHE_TTL_MS;
 
-      const livePromise = cachedEventLiveStats.has(event)
-        ? Promise.resolve(cachedEventLiveStats.get(event) ?? new Map<number, FplLivePlayerStats>())
-        : (inFlightLiveStatsPromises.get(event) ??
+      const bootstrapPromise = bootstrapFresh
+        ? Promise.resolve({
+            lookup: cachedBootstrapElements!,
+            teamsById: cachedBootstrapTeamsById!,
+            teamCodesById: cachedBootstrapTeamCodesById!,
+            currentEvent: cachedBootstrapCurrentEvent,
+          })
+        : (inFlightBootstrapPromise ??
+            (inFlightBootstrapPromise = fetcher(`${FPL_API_BASE}/bootstrap-static/`, {
+              headers: { Accept: 'application/json' },
+            })
+              .then(async (bsResp) => {
+                if (!bsResp.ok) {
+                  return {
+                    lookup: new Map<number, BootstrapElementLookup>(),
+                    teamsById: new Map<number, string>(),
+                    teamCodesById: new Map<number, number>(),
+                    currentEvent: null,
+                  };
+                }
+                const bsPayload =
+                  typeof bsResp.text === 'function'
+                    ? JSON.parse(await bsResp.text())
+                    : typeof bsResp.json === 'function'
+                      ? await bsResp.json()
+                      : null;
+                const lookup = buildFplBootstrapLookupClient(bsPayload);
+                const teamsById = buildFplTeamShortMapClient(bsPayload);
+                const teamCodesById = buildFplTeamCodeMapClient(bsPayload);
+                const currentEvent = resolveActiveGameweekFromBootstrapClient(bsPayload, null);
+                cachedBootstrapElements = lookup;
+                cachedBootstrapTeamsById = teamsById;
+                cachedBootstrapTeamCodesById = teamCodesById;
+                cachedBootstrapCurrentEvent = currentEvent;
+                cachedBootstrapAt = Date.now();
+                return { lookup, teamsById, teamCodesById, currentEvent };
+              })
+              .catch(() => ({
+                lookup: new Map<number, BootstrapElementLookup>(),
+                teamsById: new Map<number, string>(),
+                teamCodesById: new Map<number, number>(),
+                currentEvent: null,
+              }))
+              .finally(() => {
+                inFlightBootstrapPromise = null;
+              })));
+
+      const livePromise = cachedEventLiveStats.has(targetEvent)
+        ? Promise.resolve(cachedEventLiveStats.get(targetEvent) ?? new Map<number, FplLivePlayerStats>())
+        : (inFlightLiveStatsPromises.get(targetEvent) ??
             (() => {
-              const p = fetcher(`${FPL_API_BASE}/event/${event}/live/`, {
+              const p = fetcher(`${FPL_API_BASE}/event/${targetEvent}/live/`, {
                 headers: { Accept: 'application/json' },
               })
                 .then(async (liveResp) => {
@@ -2409,22 +2732,22 @@ export async function fetchFplSquadData(
                         ? await liveResp.json()
                         : null;
                   const statsMap = buildFplLiveStatsMapClient(livePayload);
-                  cachedEventLiveStats.set(event, statsMap);
+                  cachedEventLiveStats.set(targetEvent, statsMap);
                   return statsMap;
                 })
                 .catch(() => new Map<number, FplLivePlayerStats>())
                 .finally(() => {
-                  inFlightLiveStatsPromises.delete(event);
+                  inFlightLiveStatsPromises.delete(targetEvent);
                 });
-              inFlightLiveStatsPromises.set(event, p);
+              inFlightLiveStatsPromises.set(targetEvent, p);
               return p;
             })());
 
-      const fixturesPromise: Promise<unknown[] | null> = cachedEventFixtures.has(event)
-        ? Promise.resolve(cachedEventFixtures.get(event) ?? null)
-        : (inFlightFixturesPromises.get(event) ??
+      const fixturesPromise: Promise<unknown[] | null> = cachedEventFixtures.has(targetEvent)
+        ? Promise.resolve(cachedEventFixtures.get(targetEvent) ?? null)
+        : (inFlightFixturesPromises.get(targetEvent) ??
             (() => {
-              const p = fetcher(`${FPL_API_BASE}/fixtures/?event=${event}`, {
+              const p = fetcher(`${FPL_API_BASE}/fixtures/?event=${targetEvent}`, {
                 headers: { Accept: 'application/json' },
               })
                 .then(async (fixResp) => {
@@ -2436,16 +2759,16 @@ export async function fetchFplSquadData(
                         ? await fixResp.json()
                         : null;
                   if (Array.isArray(fixPayload)) {
-                    cachedEventFixtures.set(event, fixPayload);
+                    cachedEventFixtures.set(targetEvent, fixPayload);
                     return fixPayload;
                   }
                   return null;
                 })
                 .catch(() => null)
                 .finally(() => {
-                  inFlightFixturesPromises.delete(event);
+                  inFlightFixturesPromises.delete(targetEvent);
                 });
-              inFlightFixturesPromises.set(event, p);
+              inFlightFixturesPromises.set(targetEvent, p);
               return p;
             })());
 
@@ -2463,11 +2786,12 @@ export async function fetchFplSquadData(
         entryId,
         selectedPlayer: excelContext?.selectedPlayer,
         players: excelContext?.players,
+        event: targetEvent,
       });
 
       const squad = assembleFplSquadClient(
         entryId,
-        event,
+        targetEvent,
         picksPayload,
         bootstrapLookup,
         liveStatsMap,
@@ -2475,15 +2799,15 @@ export async function fetchFplSquadData(
         teamFixtureLookup,
       );
       if (squad && (squad.startingXI.length > 0 || squad.bench.length > 0)) {
-        cachedClientSquads.set(cacheKey, { squad, cachedAt: Date.now() });
-        return { squad, source: 'direct' };
+        cachedClientSquads.set(`${entryId}:${targetEvent}`, { squad, cachedAt: Date.now() });
+        return { squad: { ...squad, gameweek: targetEvent }, source: 'direct' };
       }
 
       return {
         squad: null,
         source: 'error',
         errorCode: 'NO_PICKS',
-        errorMessage: getFplFriendlyErrorMessage('NO_PICKS', event),
+        errorMessage: getFplFriendlyErrorMessage('NO_PICKS', targetEvent),
       };
     }
   } catch {
@@ -2491,14 +2815,15 @@ export async function fetchFplSquadData(
   }
 
   if (enablePreviewFallback) {
-    const previewSquad = buildPreviewFallbackSquad(entryId, event, excelContext);
+    const fallbackEvent = explicitEvent ?? resolvedEvent;
+    const previewSquad = buildPreviewFallbackSquad(entryId, fallbackEvent, excelContext);
     const previewNotice =
       entryId === '122'
-        ? `معاينة تجريبية: حظرَت بيئة المعاينة الاتصال المباشر بخادم FPL، لذا تُعرض تشكيلة الجولة ${event} للمعرّف 122 مع نقاط Excel. عند النشر على Netlify سيتم جلب التشكيلة الحية عبر الدالة الخادمية.`
-        : `معاينة تجريبية: حظرَت بيئة المعاينة الاتصال المباشر بخادم FPL، لذا تُعرض عينة الجولة ${event} (من المعرّف 122) بدلاً من المعرّف ${entryId} مع نقاط Excel. عند النشر على Netlify سيتم جلب التشكيلة الحية تلقائياً.`;
+        ? `معاينة تجريبية: حظرَت بيئة المعاينة الاتصال المباشر بخادم FPL، لذا تُعرض تشكيلة الجولة ${fallbackEvent} للمعرّف 122 مع نقاط Excel. عند النشر على Netlify سيتم جلب التشكيلة الحية عبر الدالة الخادمية.`
+        : `معاينة تجريبية: حظرَت بيئة المعاينة الاتصال المباشر بخادم FPL، لذا تُعرض عينة الجولة ${fallbackEvent} (من المعرّف 122) بدلاً من المعرّف ${entryId} مع نقاط Excel. عند النشر على Netlify سيتم جلب التشكيلة الحية تلقائياً.`;
 
     return {
-      squad: previewSquad,
+      squad: { ...previewSquad, gameweek: fallbackEvent },
       source: 'preview-fallback',
       previewNotice,
     };
@@ -2509,7 +2834,7 @@ export async function fetchFplSquadData(
     squad: null,
     source: 'error',
     errorCode: finalCode,
-    errorMessage: getFplFriendlyErrorMessage(finalCode, event),
+    errorMessage: getFplFriendlyErrorMessage(finalCode, explicitEvent ?? resolvedEvent),
   };
 }
 
@@ -3169,21 +3494,31 @@ export async function resolveMatchReducedPlayersData({
 
 export async function fetchTeamCountsData(
   players: readonly PlayerItem[],
-  event: number = DEFAULT_FPL_EVENT,
+  event: number | null | undefined = null,
   endpoints: readonly string[] = DEFAULT_TEAM_COUNTS_ENDPOINTS,
   fetcher: FetchLike | undefined = typeof fetch === 'function' ? fetch : undefined,
   enablePreviewFallback: boolean = true,
 ): Promise<TeamCountsFetchResult> {
   const updatedAt = new Date().toISOString();
+  const explicitEvent = parseValidGameweekNumber(event);
+  const fallbackEvent = explicitEvent ?? DEFAULT_FPL_EVENT;
 
   if (!fetcher) {
-    return { event, teams: {}, playerBuckets: {}, source: 'empty', updatedAt };
+    return {
+      event: fallbackEvent,
+      gameweek: fallbackEvent,
+      teams: {},
+      playerBuckets: {},
+      source: 'empty',
+      updatedAt,
+    };
   }
 
   for (const endpoint of endpoints) {
     try {
       const separator = endpoint.includes('?') ? '&' : '?';
-      const url = `${endpoint}${separator}event=${event}`;
+      const url =
+        explicitEvent !== null ? `${endpoint}${separator}event=${explicitEvent}` : endpoint;
       const response = await fetcher(url, {
         headers: { Accept: 'application/json' },
       });
@@ -3211,7 +3546,17 @@ export async function fetchTeamCountsData(
       const normalized = normalizeTeamCountsResponse(payload);
       if (normalized) {
         const playerBuckets = normalizeTeamPlayerBucketsResponse(payload);
-        return { event, teams: normalized, playerBuckets, source: 'api', updatedAt };
+        const serverEvent = isRecord(payload)
+          ? parseValidGameweekNumber(payload.gameweek ?? payload.event) ?? fallbackEvent
+          : fallbackEvent;
+        return {
+          event: serverEvent,
+          gameweek: serverEvent,
+          teams: normalized,
+          playerBuckets,
+          source: 'api',
+          updatedAt,
+        };
       }
     } catch {
       // Try next endpoint or direct FPL fallback
@@ -3230,14 +3575,35 @@ export async function fetchTeamCountsData(
   }
 
   if (validEntries.length === 0) {
-    return { event, teams: {}, playerBuckets: {}, source: 'empty', updatedAt };
+    return {
+      event: fallbackEvent,
+      gameweek: fallbackEvent,
+      teams: {},
+      playerBuckets: {},
+      source: 'empty',
+      updatedAt,
+    };
   }
 
+  let resolvedEvent = fallbackEvent;
   try {
     const bsCheck = await fetcher(`${FPL_API_BASE}/bootstrap-static/`, {
       headers: { Accept: 'application/json' },
     });
     if (bsCheck.ok) {
+      if (explicitEvent === null) {
+        try {
+          const bsPayload =
+            typeof bsCheck.text === 'function'
+              ? JSON.parse(await bsCheck.text())
+              : typeof bsCheck.json === 'function'
+                ? await bsCheck.json()
+                : null;
+          resolvedEvent = resolveActiveGameweekFromBootstrapClient(bsPayload, fallbackEvent) ?? fallbackEvent;
+        } catch {
+          // Keep fallbackEvent
+        }
+      }
       const squadsByEntryId = new Map<string, FplSquadData | null>();
       let cursor = 0;
       const workerCount = Math.min(6, validEntries.length);
@@ -3247,7 +3613,9 @@ export async function fetchTeamCountsData(
             const idx = cursor;
             cursor += 1;
             const entryId = validEntries[idx];
-            const res = await fetchFplSquadData(entryId, event, [], fetcher, false, { players });
+            const res = await fetchFplSquadData(entryId, resolvedEvent, [], fetcher, false, {
+              players,
+            });
             squadsByEntryId.set(entryId, res.squad);
           }
         }),
@@ -3255,7 +3623,14 @@ export async function fetchTeamCountsData(
       const teams = aggregateTeamCountsFromSquads(players, squadsByEntryId);
       const playerBuckets = aggregateTeamPlayerBucketsFromSquads(players, squadsByEntryId);
       if (Object.keys(teams).length > 0) {
-        return { event, teams, playerBuckets, source: 'direct', updatedAt };
+        return {
+          event: resolvedEvent,
+          gameweek: resolvedEvent,
+          teams,
+          playerBuckets,
+          source: 'direct',
+          updatedAt,
+        };
       }
     }
   } catch {
@@ -3265,14 +3640,28 @@ export async function fetchTeamCountsData(
   if (enablePreviewFallback) {
     const squadsByEntryId = new Map<string, FplSquadData | null>();
     for (const entryId of validEntries) {
-      squadsByEntryId.set(entryId, buildPreviewFallbackSquad(entryId, event, { players }));
+      squadsByEntryId.set(entryId, buildPreviewFallbackSquad(entryId, resolvedEvent, { players }));
     }
     const teams = aggregateTeamCountsFromSquads(players, squadsByEntryId);
     const playerBuckets = aggregateTeamPlayerBucketsFromSquads(players, squadsByEntryId);
-    return { event, teams, playerBuckets, source: 'preview-fallback', updatedAt };
+    return {
+      event: resolvedEvent,
+      gameweek: resolvedEvent,
+      teams,
+      playerBuckets,
+      source: 'preview-fallback',
+      updatedAt,
+    };
   }
 
-  return { event, teams: {}, playerBuckets: {}, source: 'empty', updatedAt };
+  return {
+    event: resolvedEvent,
+    gameweek: resolvedEvent,
+    teams: {},
+    playerBuckets: {},
+    source: 'empty',
+    updatedAt,
+  };
 }
 
 const STANDINGS_GROUP_ORDER = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;

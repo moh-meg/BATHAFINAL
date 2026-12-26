@@ -39,6 +39,12 @@
   status = 200
   force = true
 
+[[redirects]]
+  from = "/api/current-gameweek"
+  to = "/.netlify/functions/current-gameweek"
+  status = 200
+  force = true
+
 [[headers]]
   for = "/assets/*"
   [headers.values]

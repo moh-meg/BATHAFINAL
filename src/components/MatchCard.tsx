@@ -7,6 +7,7 @@ import { TeamLogoSlot } from './TeamLogoSlot';
 interface MatchCardProps {
   match: MatchItem;
   players: readonly PlayerItem[];
+  activeGameweek?: number;
   isLoadingPlayers: boolean;
   homeCounts?: TeamPlayCounts | null;
   awayCounts?: TeamPlayCounts | null;
@@ -86,6 +87,7 @@ function TeamCountsSide({
 export function MatchCard({
   match,
   players,
+  activeGameweek,
   isLoadingPlayers,
   homeCounts = null,
   awayCounts = null,
@@ -222,6 +224,7 @@ export function MatchCard({
             <MatchPlayersPanel
               match={match}
               players={players}
+              activeGameweek={activeGameweek}
               isLoading={isLoadingPlayers}
               selectedPlayerId={selectedPlayerId}
               onSelectPlayer={onSelectPlayer}

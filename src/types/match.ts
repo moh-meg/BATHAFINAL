@@ -32,6 +32,7 @@ export interface PlayerItem {
   playerName: string;
   playerId: string;
   playerScore: number | null;
+  scoresByEvent?: Record<number, number>;
 }
 
 export interface PlayersFetchResult {
@@ -124,15 +125,24 @@ export interface MatchReducedPlayersComparison {
 
 export interface TeamCountsFetchResult {
   event: number;
+  gameweek?: number;
   teams: Record<string, TeamPlayCounts>;
   playerBuckets?: Record<string, TeamPlayerBuckets>;
   source: 'api' | 'direct' | 'preview-fallback' | 'empty';
   updatedAt: string;
 }
 
+export interface CurrentGameweekFetchResult {
+  gameweek: number;
+  event: number;
+  source: 'api' | 'direct' | 'fallback';
+  updatedAt: string;
+}
+
 export interface FplSquadData {
   entryId: string;
   event: number;
+  gameweek?: number;
   activeChip: string | null;
   eventPoints: number | null;
   totalPoints: number | null;

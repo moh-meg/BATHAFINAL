@@ -2,6 +2,8 @@ import {
   DEFAULT_FPL_EVENT,
   FplUpstreamError,
   aggregateAllTeamsPlayCounts,
+  isAutoEventRequest,
+  resolveCurrentFplEventWithCache,
   validateEventId,
 } from '../lib/fpl.js';
 import { CACHE_CONTROL_HEADER, CACHE_TTL_MS, createTimedCache } from '../lib/oneDrive.js';
@@ -47,6 +49,7 @@ export async function getTeamCountsWithCache(
 
       return {
         event: aggregated.event,
+        gameweek: aggregated.event,
         teams: aggregated.teams,
         playerBuckets: aggregated.playerBuckets,
         updatedAt: new Date().toISOString(),
@@ -58,7 +61,13 @@ export async function getTeamCountsWithCache(
 
 export async function handler(event) {
   const query = event?.queryStringParameters || {};
-  const eventId = validateEventId(query.event, DEFAULT_FPL_EVENT);
+  let eventId;
+  if (isAutoEventRequest(query.event)) {
+    const resolved = await resolveCurrentFplEventWithCache();
+    eventId = resolved.gameweek;
+  } else {
+    eventId = validateEventId(query.event, null);
+  }
 
   if (!eventId) {
     return {

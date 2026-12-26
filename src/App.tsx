@@ -22,6 +22,7 @@ import type {
 } from './types/match';
 import {
   DEFAULT_FPL_EVENT,
+  fetchCurrentGameweekData,
   fetchMatchesData,
   fetchPlayersData,
   fetchStandingsData,
@@ -45,6 +46,7 @@ export default function App() {
   const [isLoadingStandings, setIsLoadingStandings] = useState<boolean>(true);
   const [players, setPlayers] = useState<PlayerItem[]>([]);
   const [isLoadingPlayers, setIsLoadingPlayers] = useState<boolean>(false);
+  const [activeGameweek, setActiveGameweek] = useState<number>(DEFAULT_FPL_EVENT);
   const [teamCounts, setTeamCounts] = useState<Record<string, TeamPlayCounts>>({});
   const [teamPlayerBuckets, setTeamPlayerBuckets] = useState<Record<string, TeamPlayerBuckets>>({});
   const [isLoadingTeamCounts, setIsLoadingTeamCounts] = useState<boolean>(true);
@@ -57,6 +59,7 @@ export default function App() {
   const [isLoadingReducedPlayers, setIsLoadingReducedPlayers] = useState<boolean>(false);
   const hasLoadedPlayersRef = useRef(false);
   const playersRef = useRef<PlayerItem[]>([]);
+  const activeGameweekRef = useRef<number>(DEFAULT_FPL_EVENT);
   const loadedSquadsRef = useRef<Map<string, FplSquadData | null>>(new Map());
   const teamCountsSourceRef = useRef<TeamCountsFetchResult['source']>('empty');
   const reducedRequestSeqRef = useRef(0);
@@ -89,18 +92,32 @@ export default function App() {
     }
   }, []);
 
-  const loadTeamCounts = useCallback(async (loadedPlayers: readonly PlayerItem[], showSpinner: boolean) => {
-    if (showSpinner) {
-      setIsLoadingTeamCounts(true);
-    }
-    const countsResult = await fetchTeamCountsData(loadedPlayers, DEFAULT_FPL_EVENT);
-    teamCountsSourceRef.current = countsResult.source;
-    setTeamCounts(countsResult.teams);
-    if (countsResult.playerBuckets) {
-      setTeamPlayerBuckets(countsResult.playerBuckets);
-    }
-    setIsLoadingTeamCounts(false);
-  }, []);
+  const loadTeamCounts = useCallback(
+    async (loadedPlayers: readonly PlayerItem[], showSpinner: boolean, targetEvent?: number | null) => {
+      if (showSpinner) {
+        setIsLoadingTeamCounts(true);
+      }
+      const countsResult = await fetchTeamCountsData(loadedPlayers, targetEvent ?? null);
+      const resolvedGw = countsResult.gameweek ?? countsResult.event;
+      if (
+        typeof resolvedGw === 'number' &&
+        Number.isInteger(resolvedGw) &&
+        resolvedGw >= 1 &&
+        resolvedGw <= 38 &&
+        resolvedGw !== activeGameweekRef.current
+      ) {
+        activeGameweekRef.current = resolvedGw;
+        setActiveGameweek(resolvedGw);
+      }
+      teamCountsSourceRef.current = countsResult.source;
+      setTeamCounts(countsResult.teams);
+      if (countsResult.playerBuckets) {
+        setTeamPlayerBuckets(countsResult.playerBuckets);
+      }
+      setIsLoadingTeamCounts(false);
+    },
+    [],
+  );
 
   const loadPlayers = useCallback(
     async (showSpinner: boolean) => {
@@ -108,7 +125,12 @@ export default function App() {
         setIsLoadingPlayers(true);
       }
 
-      const result = await fetchPlayersData();
+      const [result, gwResult] = await Promise.all([
+        fetchPlayersData(),
+        fetchCurrentGameweekData(),
+      ]);
+      activeGameweekRef.current = gwResult.gameweek;
+      setActiveGameweek(gwResult.gameweek);
       playersRef.current = result.players;
       setPlayers(result.players);
       hasLoadedPlayersRef.current = true;
@@ -117,7 +139,11 @@ export default function App() {
         setIsLoadingPlayers(false);
       }
 
-      void loadTeamCounts(result.players, false);
+      void loadTeamCounts(
+        result.players,
+        false,
+        gwResult.source === 'fallback' ? null : gwResult.gameweek,
+      );
     },
     [loadTeamCounts],
   );
@@ -126,14 +152,17 @@ export default function App() {
     let active = true;
 
     const runInitialLoad = async () => {
-      const [matchesResult, playersResult, standingsResult] = await Promise.all([
+      const [matchesResult, playersResult, standingsResult, gwResult] = await Promise.all([
         fetchMatchesData(),
         fetchPlayersData(),
         fetchStandingsData(),
+        fetchCurrentGameweekData(),
       ]);
       if (!active) {
         return;
       }
+      activeGameweekRef.current = gwResult.gameweek;
+      setActiveGameweek(gwResult.gameweek);
       setMatches(matchesResult.matches);
       setIsLoading(false);
       setStandingsGroups(standingsResult.groups);
@@ -144,9 +173,23 @@ export default function App() {
       setPlayers(playersResult.players);
       hasLoadedPlayersRef.current = true;
 
-      const countsResult = await fetchTeamCountsData(playersResult.players, DEFAULT_FPL_EVENT);
+      const countsResult = await fetchTeamCountsData(
+        playersResult.players,
+        gwResult.source === 'fallback' ? null : gwResult.gameweek,
+      );
       if (!active) {
         return;
+      }
+      const resolvedGw = countsResult.gameweek ?? countsResult.event;
+      if (
+        typeof resolvedGw === 'number' &&
+        Number.isInteger(resolvedGw) &&
+        resolvedGw >= 1 &&
+        resolvedGw <= 38 &&
+        resolvedGw !== activeGameweekRef.current
+      ) {
+        activeGameweekRef.current = resolvedGw;
+        setActiveGameweek(resolvedGw);
       }
       teamCountsSourceRef.current = countsResult.source;
       setTeamCounts(countsResult.teams);
@@ -205,7 +248,7 @@ export default function App() {
       void resolveMatchReducedPlayersData({
         match,
         players: playersRef.current,
-        event: DEFAULT_FPL_EVENT,
+        event: activeGameweekRef.current,
         existingSquadsByEntryId: loadedSquadsRef.current,
         existingTeamCounts: teamCounts,
         existingPlayerBuckets: teamPlayerBuckets,
@@ -369,6 +412,7 @@ export default function App() {
                       key={match.id}
                       match={match}
                       players={players}
+                      activeGameweek={activeGameweek}
                       isLoadingPlayers={isLoadingPlayers}
                       homeCounts={getTeamCountsForTeam(teamCounts, match.homeTeam.name)}
                       awayCounts={getTeamCountsForTeam(teamCounts, match.awayTeam.name)}
@@ -407,6 +451,13 @@ export default function App() {
         <FplSquadModal
           player={selectedPlayer}
           players={players}
+          activeGameweek={activeGameweek}
+          onGameweekResolved={(gw) => {
+            if (gw !== activeGameweekRef.current) {
+              activeGameweekRef.current = gw;
+              setActiveGameweek(gw);
+            }
+          }}
           onClose={handleCloseSquadModal}
         />
 
