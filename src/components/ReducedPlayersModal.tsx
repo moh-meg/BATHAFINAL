@@ -44,6 +44,17 @@ function ModalTeamLogo({ team }: { team: TeamInfo }) {
   );
 }
 
+export function sumReducedEntryWeights(entries: readonly ReducedPlayerEntry[]): number {
+  return entries.reduce(
+    (sum, entry) =>
+      sum +
+      (typeof entry.count === 'number' && Number.isFinite(entry.count) && entry.count > 0
+        ? entry.count
+        : 0),
+    0,
+  );
+}
+
 function ReducedSection({
   title,
   entries,
@@ -62,6 +73,7 @@ function ReducedSection({
       ? 'bg-[#FEF3C7] text-[#92400E] border-[#FDE68A]'
       : 'bg-[#E0F2FE] text-[#075985] border-[#BAE6FD]';
   const accentText = tone === 'live' ? 'text-[#B45309]' : 'text-[#0369A1]';
+  const badgeTotal = sumReducedEntryWeights(entries);
 
   return (
     <section data-testid={testId} className="p-3 sm:p-3.5">
@@ -71,7 +83,7 @@ function ReducedSection({
           data-testid={`${testId}-count`}
           className={`rounded border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${badgeClasses}`}
         >
-          {entries.length}
+          {badgeTotal}
         </span>
       </div>
 

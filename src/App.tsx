@@ -287,6 +287,32 @@ export default function App() {
             }
           }
 
+          if (import.meta.env.DEV && res.debugSummary) {
+            const { event, home, away } = res.debugSummary;
+            console.debug(`[reduced-players][GW${event}] ${home.teamName} vs ${away.teamName}`, {
+              home: {
+                members: `${home.resolvedMembers}/${home.memberCount}`,
+                raw: home.rawSlots,
+                weighted: home.weightedBuckets,
+                counts: home.teamCounts,
+                badges: home.reducedBadges,
+              },
+              away: {
+                members: `${away.resolvedMembers}/${away.memberCount}`,
+                raw: away.rawSlots,
+                weighted: away.weightedBuckets,
+                counts: away.teamCounts,
+                badges: away.reducedBadges,
+              },
+            });
+            if (home.mismatchWarning || away.mismatchWarning) {
+              console.warn('[reduced-players][mismatch]', {
+                home: home.mismatchWarning,
+                away: away.mismatchWarning,
+              });
+            }
+          }
+
           setReducedComparison(res.comparison);
           setIsLoadingReducedPlayers(false);
         })

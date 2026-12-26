@@ -1094,6 +1094,25 @@ function resolvePlayerSlotWeight(player, isTripleCaptain, hasPromotedViceCaptain
   return 1;
 }
 
+export function resolvePlayerFixtureBucketStatus(player) {
+  if (
+    player?.fixtureStatus === 'finished' ||
+    player?.fixtureStatus === 'live' ||
+    player?.fixtureStatus === 'upcoming'
+  ) {
+    return player.fixtureStatus;
+  }
+  const minutes =
+    typeof player?.minutes === 'number' && Number.isFinite(player.minutes) ? player.minutes : 0;
+  if (player?.hasStarted === false && minutes === 0) {
+    return 'upcoming';
+  }
+  if (player?.hasStarted === true || minutes > 0) {
+    return 'live';
+  }
+  return 'finished';
+}
+
 export function computeSquadPlayCounts(squad) {
   if (!squad) {
     return {
@@ -1109,8 +1128,12 @@ export function computeSquadPlayCounts(squad) {
   const normalizedChip = String(squad.activeChip || '').trim().toLowerCase();
   const isBenchBoost = normalizedChip === 'bboost' || normalizedChip === 'bb';
   const isTripleCaptain = normalizedChip === '3xc' || normalizedChip === 'tc';
-  const startingXI = Array.isArray(squad.startingXI) ? squad.startingXI : [];
-  const bench = Array.isArray(squad.bench) ? squad.bench : [];
+  const startingXI = Array.isArray(squad.startingXI)
+    ? squad.startingXI.filter((p) => typeof p?.position !== 'number' || p.position <= 11)
+    : [];
+  const bench = Array.isArray(squad.bench)
+    ? squad.bench.filter((p) => typeof p?.position !== 'number' || p.position > 11)
+    : [];
   const pool = isBenchBoost ? [...startingXI, ...bench] : startingXI;
   const hasPromotedViceCaptain = pool.some((p) => !p?.isCaptain && typeof p?.multiplier === 'number' && p.multiplier >= 2);
 
@@ -1121,15 +1144,11 @@ export function computeSquadPlayCounts(squad) {
 
   for (const player of pool) {
     const weight = resolvePlayerSlotWeight(player, isTripleCaptain, hasPromotedViceCaptain);
+    if (weight <= 0) {
+      continue;
+    }
 
-    const status =
-      player?.fixtureStatus === 'finished' ||
-      player?.fixtureStatus === 'live' ||
-      player?.fixtureStatus === 'upcoming'
-        ? player.fixtureStatus
-        : player?.hasStarted === false
-          ? 'upcoming'
-          : 'finished';
+    const status = resolvePlayerFixtureBucketStatus(player);
 
     if (status === 'finished') {
       played += weight;
@@ -1245,6 +1264,32 @@ export function resolveBucketPlayerIdentity(player) {
 }
 
 /**
+ * Ensures no normalized player key exists in both `liveMap` and `upcomingMap`
+ * for the same team. If a player is in both due to mismatched live/fixture
+ * snapshots, promotes its upcoming weight into `liveMap`.
+ *
+ * @param {Map<string, { elementId: number, code?: number | null, webName: string, count: number }>} liveMap
+ * @param {Map<string, { elementId: number, code?: number | null, webName: string, count: number }>} upcomingMap
+ */
+export function reconcileTeamPlayerBucketMaps(liveMap, upcomingMap) {
+  let promotedWeight = 0;
+  for (const [key, upcomingEntry] of upcomingMap.entries()) {
+    const liveEntry = liveMap.get(key);
+    if (!liveEntry) {
+      continue;
+    }
+    const weight =
+      typeof upcomingEntry.count === 'number' && Number.isFinite(upcomingEntry.count)
+        ? upcomingEntry.count
+        : 0;
+    liveEntry.count += weight;
+    promotedWeight += weight;
+    upcomingMap.delete(key);
+  }
+  return { liveMap, upcomingMap, promotedWeight };
+}
+
+/**
  * @param {any} squad
  * @param {number} [teamMultiplier]
  * @param {Map<string, { elementId: number, code?: number | null, webName: string, count: number }>} [liveMap]
@@ -1281,19 +1326,7 @@ export function accumulateSquadPlayerBuckets(
       continue;
     }
 
-    const minutes =
-      typeof player?.minutes === 'number' && Number.isFinite(player.minutes) ? player.minutes : 0;
-    const status =
-      player?.fixtureStatus === 'finished' ||
-      player?.fixtureStatus === 'live' ||
-      player?.fixtureStatus === 'upcoming'
-        ? player.fixtureStatus
-        : player?.hasStarted === false && minutes === 0
-          ? 'upcoming'
-          : player?.hasStarted === true || minutes > 0
-            ? 'live'
-            : 'finished';
-
+    const status = resolvePlayerFixtureBucketStatus(player);
     if (status === 'finished') {
       continue;
     }
@@ -1311,6 +1344,8 @@ export function accumulateSquadPlayerBuckets(
       targetMap.set(key, code !== null ? { elementId, code, webName, count: weight * factor } : { elementId, webName, count: weight * factor });
     }
   }
+
+  reconcileTeamPlayerBucketMaps(liveMap, upcomingMap);
 
   return { liveMap, upcomingMap };
 }
@@ -1449,7 +1484,13 @@ export async function aggregateAllTeamsPlayCounts({
       }
     }
 
-    teams[group.canonicalName] = sumSquadPlayCountsList(memberCounts);
+    const { promotedWeight } = reconcileTeamPlayerBucketMaps(liveMap, upcomingMap);
+    const summedCounts = sumSquadPlayCountsList(memberCounts);
+    if (promotedWeight > 0) {
+      summedCounts.playing += promotedWeight;
+      summedCounts.remaining = Math.max(0, summedCounts.remaining - promotedWeight);
+    }
+    teams[group.canonicalName] = summedCounts;
     playerBuckets[group.canonicalName] = {
       live: Array.from(liveMap.values()),
       upcoming: Array.from(upcomingMap.values()),

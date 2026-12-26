@@ -1907,6 +1907,27 @@ function resolvePlayerSlotWeightClient(
   return 1;
 }
 
+export function resolvePlayerFixtureBucketStatusClient(
+  player: Pick<FplSquadPlayer, 'fixtureStatus' | 'hasStarted' | 'minutes'> | null | undefined,
+): 'finished' | 'live' | 'upcoming' {
+  if (
+    player?.fixtureStatus === 'finished' ||
+    player?.fixtureStatus === 'live' ||
+    player?.fixtureStatus === 'upcoming'
+  ) {
+    return player.fixtureStatus;
+  }
+  const minutes =
+    typeof player?.minutes === 'number' && Number.isFinite(player.minutes) ? player.minutes : 0;
+  if (player?.hasStarted === false && minutes === 0) {
+    return 'upcoming';
+  }
+  if (player?.hasStarted === true || minutes > 0) {
+    return 'live';
+  }
+  return 'finished';
+}
+
 export function computeSquadPlayCounts(squad: FplSquadData | null | undefined): FplSquadPlayCounts {
   if (!squad) {
     return {
@@ -1922,7 +1943,13 @@ export function computeSquadPlayCounts(squad: FplSquadData | null | undefined): 
   const normalizedChip = (squad.activeChip ?? '').trim().toLowerCase();
   const isBenchBoost = normalizedChip === 'bboost' || normalizedChip === 'bb';
   const isTripleCaptain = normalizedChip === '3xc' || normalizedChip === 'tc';
-  const pool = isBenchBoost ? [...squad.startingXI, ...squad.bench] : squad.startingXI;
+  const startingXI = Array.isArray(squad.startingXI)
+    ? squad.startingXI.filter((p) => typeof p.position !== 'number' || p.position <= 11)
+    : [];
+  const bench = Array.isArray(squad.bench)
+    ? squad.bench.filter((p) => typeof p.position !== 'number' || p.position > 11)
+    : [];
+  const pool = isBenchBoost ? [...startingXI, ...bench] : startingXI;
   const hasPromotedViceCaptain = pool.some((p) => !p.isCaptain && Number.isFinite(p.multiplier) && p.multiplier >= 2);
 
   let played = 0;
@@ -1932,15 +1959,11 @@ export function computeSquadPlayCounts(squad: FplSquadData | null | undefined): 
 
   for (const player of pool) {
     const weight = resolvePlayerSlotWeightClient(player, isTripleCaptain, hasPromotedViceCaptain);
+    if (weight <= 0) {
+      continue;
+    }
 
-    const status =
-      player.fixtureStatus === 'finished' ||
-      player.fixtureStatus === 'live' ||
-      player.fixtureStatus === 'upcoming'
-        ? player.fixtureStatus
-        : player.hasStarted === false
-          ? 'upcoming'
-          : 'finished';
+    const status = resolvePlayerFixtureBucketStatusClient(player);
 
     if (status === 'finished') {
       played += weight;
@@ -2956,6 +2979,28 @@ export function resolveBucketPlayerIdentityClient(player: {
   return { key, elementId, code, webName };
 }
 
+export function reconcileTeamPlayerBucketMapsClient(
+  liveMap: Map<string, TeamPlayerBucketItem>,
+  upcomingMap: Map<string, TeamPlayerBucketItem>,
+): {
+  liveMap: Map<string, TeamPlayerBucketItem>;
+  upcomingMap: Map<string, TeamPlayerBucketItem>;
+  promotedWeight: number;
+} {
+  let promotedWeight = 0;
+  for (const [key, upcomingEntry] of upcomingMap.entries()) {
+    const liveEntry = liveMap.get(key);
+    if (!liveEntry) {
+      continue;
+    }
+    const weight = Number.isFinite(upcomingEntry.count) ? upcomingEntry.count : 0;
+    liveEntry.count += weight;
+    promotedWeight += weight;
+    upcomingMap.delete(key);
+  }
+  return { liveMap, upcomingMap, promotedWeight };
+}
+
 export function accumulateSquadPlayerBucketsClient(
   squad: FplSquadData | null | undefined,
   teamMultiplier: number = 1,
@@ -2987,18 +3032,7 @@ export function accumulateSquadPlayerBucketsClient(
       continue;
     }
 
-    const minutes = typeof player.minutes === 'number' && Number.isFinite(player.minutes) ? player.minutes : 0;
-    const status =
-      player.fixtureStatus === 'finished' ||
-      player.fixtureStatus === 'live' ||
-      player.fixtureStatus === 'upcoming'
-        ? player.fixtureStatus
-        : player.hasStarted === false && minutes === 0
-          ? 'upcoming'
-          : player.hasStarted === true || minutes > 0
-            ? 'live'
-            : 'finished';
-
+    const status = resolvePlayerFixtureBucketStatusClient(player);
     if (status === 'finished') {
       continue;
     }
@@ -3019,6 +3053,8 @@ export function accumulateSquadPlayerBucketsClient(
       );
     }
   }
+
+  reconcileTeamPlayerBucketMapsClient(liveMap, upcomingMap);
 
   return { liveMap, upcomingMap };
 }
@@ -3054,6 +3090,7 @@ export function aggregateTeamPlayerBucketsFromSquads(
         accumulateSquadPlayerBucketsClient(squad, 1, liveMap, upcomingMap);
       }
     }
+    reconcileTeamPlayerBucketMapsClient(liveMap, upcomingMap);
     result[teamKey] = {
       live: Array.from(liveMap.values()),
       upcoming: Array.from(upcomingMap.values()),
@@ -3195,32 +3232,57 @@ export function getTeamPlayerBucketsForTeam(
   return null;
 }
 
-function reduceBucketListPair(
-  homeItems: readonly TeamPlayerBucketItem[] = [],
-  awayItems: readonly TeamPlayerBucketItem[] = [],
-): { home: ReducedPlayerEntry[]; away: ReducedPlayerEntry[] } {
-  const toMap = (items: readonly TeamPlayerBucketItem[]) => {
-    const map = new Map<string, { elementId: number; code: number | null; webName: string; count: number }>();
-    for (const item of items) {
-      if (!Number.isFinite(item.count) || item.count <= 0) {
-        continue;
+function buildUnifiedPlayerKeyResolver(allItems: readonly TeamPlayerBucketItem[]) {
+  const idByCode = new Map<number, Set<string>>();
+  const idByName = new Map<string, Set<string>>();
+
+  for (const item of allItems) {
+    const { key, elementId, code, webName } = resolveBucketPlayerIdentityClient(item);
+    if (elementId > 0) {
+      if (code !== null) {
+        if (!idByCode.has(code)) {
+          idByCode.set(code, new Set());
+        }
+        idByCode.get(code)!.add(key);
       }
-      const { key, elementId, code, webName } = resolveBucketPlayerIdentityClient(item);
-      if (!key) {
-        continue;
-      }
-      const prev = map.get(key);
-      if (prev) {
-        prev.count += item.count;
-      } else {
-        map.set(key, { elementId, code, webName, count: item.count });
+      const normName = normalizePlayerBucketNameKey(webName);
+      if (normName) {
+        if (!idByName.has(normName)) {
+          idByName.set(normName, new Set());
+        }
+        idByName.get(normName)!.add(key);
       }
     }
-    return map;
-  };
+  }
 
-  const homeMap = toMap(homeItems);
-  const awayMap = toMap(awayItems);
+  return (item: TeamPlayerBucketItem) => {
+    const identity = resolveBucketPlayerIdentityClient(item);
+    if (identity.elementId > 0) {
+      return identity;
+    }
+    if (identity.code !== null) {
+      const matches = idByCode.get(identity.code);
+      if (matches && matches.size === 1) {
+        const unifiedKey = Array.from(matches)[0];
+        return { ...identity, key: unifiedKey, elementId: Number(unifiedKey) || 0 };
+      }
+    }
+    const normName = normalizePlayerBucketNameKey(identity.webName);
+    if (normName) {
+      const matches = idByName.get(normName);
+      if (matches && matches.size === 1) {
+        const unifiedKey = Array.from(matches)[0];
+        return { ...identity, key: unifiedKey, elementId: Number(unifiedKey) || 0 };
+      }
+    }
+    return identity;
+  };
+}
+
+function reduceBucketMapPair(
+  homeMap: Map<string, TeamPlayerBucketItem>,
+  awayMap: Map<string, TeamPlayerBucketItem>,
+): { home: ReducedPlayerEntry[]; away: ReducedPlayerEntry[] } {
   const allKeys = new Set<string>([...homeMap.keys(), ...awayMap.keys()]);
 
   const homeReduced: ReducedPlayerEntry[] = [];
@@ -3276,8 +3338,86 @@ export function computeReducedPlayersBetweenTeams(
   homeBuckets: TeamPlayerBuckets | null | undefined,
   awayBuckets: TeamPlayerBuckets | null | undefined,
 ): MatchReducedPlayersComparison {
-  const live = reduceBucketListPair(homeBuckets?.live, awayBuckets?.live);
-  const upcoming = reduceBucketListPair(homeBuckets?.upcoming, awayBuckets?.upcoming);
+  const homeLiveItems = homeBuckets?.live ?? [];
+  const homeUpcomingItems = homeBuckets?.upcoming ?? [];
+  const awayLiveItems = awayBuckets?.live ?? [];
+  const awayUpcomingItems = awayBuckets?.upcoming ?? [];
+
+  const resolveKey = buildUnifiedPlayerKeyResolver([
+    ...homeLiveItems,
+    ...homeUpcomingItems,
+    ...awayLiveItems,
+    ...awayUpcomingItems,
+  ]);
+
+  const toMap = (items: readonly TeamPlayerBucketItem[]) => {
+    const map = new Map<string, TeamPlayerBucketItem>();
+    for (const item of items) {
+      if (!Number.isFinite(item.count) || item.count <= 0) {
+        continue;
+      }
+      const { key, elementId, code, webName } = resolveKey(item);
+      if (!key) {
+        continue;
+      }
+      const prev = map.get(key);
+      if (prev) {
+        prev.count += item.count;
+        if (!prev.elementId && elementId > 0) {
+          prev.elementId = elementId;
+        }
+        if ((prev.code === undefined || prev.code === null) && code !== null) {
+          prev.code = code;
+        }
+      } else {
+        map.set(
+          key,
+          code !== null
+            ? { elementId, code, webName, count: item.count }
+            : { elementId, webName, count: item.count },
+        );
+      }
+    }
+    return map;
+  };
+
+  const homeLiveMap = toMap(homeLiveItems);
+  const homeUpcomingMap = toMap(homeUpcomingItems);
+  const awayLiveMap = toMap(awayLiveItems);
+  const awayUpcomingMap = toMap(awayUpcomingItems);
+
+  // Per-side mutual exclusivity: a player in both live & upcoming is merged into live
+  reconcileTeamPlayerBucketMapsClient(homeLiveMap, homeUpcomingMap);
+  reconcileTeamPlayerBucketMapsClient(awayLiveMap, awayUpcomingMap);
+
+  // Cross-side mutual exclusivity: if a player is live on either side, promote any
+  // stale upcoming entry for that same normalized player key into live before subtracting
+  const liveKeysAnywhere = new Set<string>([...homeLiveMap.keys(), ...awayLiveMap.keys()]);
+  for (const key of liveKeysAnywhere) {
+    const staleHomeUpcoming = homeUpcomingMap.get(key);
+    if (staleHomeUpcoming) {
+      const existing = homeLiveMap.get(key);
+      if (existing) {
+        existing.count += staleHomeUpcoming.count;
+      } else {
+        homeLiveMap.set(key, staleHomeUpcoming);
+      }
+      homeUpcomingMap.delete(key);
+    }
+    const staleAwayUpcoming = awayUpcomingMap.get(key);
+    if (staleAwayUpcoming) {
+      const existing = awayLiveMap.get(key);
+      if (existing) {
+        existing.count += staleAwayUpcoming.count;
+      } else {
+        awayLiveMap.set(key, staleAwayUpcoming);
+      }
+      awayUpcomingMap.delete(key);
+    }
+  }
+
+  const live = reduceBucketMapPair(homeLiveMap, awayLiveMap);
+  const upcoming = reduceBucketMapPair(homeUpcomingMap, awayUpcomingMap);
   return {
     home: {
       live: live.home,
@@ -3328,6 +3468,18 @@ export interface ResolveMatchReducedPlayersOptions {
   enablePreviewFallback?: boolean;
 }
 
+export interface TeamReducedDebugSummary {
+  teamName: string;
+  memberCount: number;
+  resolvedMembers: number;
+  rawSlots: { live: number; upcoming: number };
+  weightedBuckets: { live: number; upcoming: number };
+  teamCounts: TeamPlayCounts | null;
+  reducedBadges: { live: number; upcoming: number };
+  overlapKeys: string[];
+  mismatchWarning: string | null;
+}
+
 export interface ResolveMatchReducedPlayersResult {
   players: readonly PlayerItem[];
   squadsByEntryId: Map<string, FplSquadData | null>;
@@ -3337,6 +3489,11 @@ export interface ResolveMatchReducedPlayersResult {
   awayCounts: TeamPlayCounts | null;
   comparison: MatchReducedPlayersComparison;
   resolvedRealSquadCount: number;
+  debugSummary?: {
+    event: number;
+    home: TeamReducedDebugSummary;
+    away: TeamReducedDebugSummary;
+  };
 }
 
 export async function resolveMatchReducedPlayersData({
@@ -3377,7 +3534,11 @@ export async function resolveMatchReducedPlayersData({
   const missingEntries: string[] = [];
 
   for (const entryId of uniqueEntries) {
-    const fromExisting = existingSquadsByEntryId?.get(entryId);
+    const fromExistingRaw = existingSquadsByEntryId?.get(entryId);
+    const fromExisting =
+      fromExistingRaw && (fromExistingRaw.gameweek ?? fromExistingRaw.event) === event
+        ? fromExistingRaw
+        : undefined;
     const fromClientCache = fromExisting ?? getCachedFplSquadClient(entryId, event);
     if (fromClientCache) {
       squadsByEntryId.set(entryId, fromClientCache);
@@ -3419,6 +3580,8 @@ export async function resolveMatchReducedPlayersData({
     const upcomingMap = new Map<string, TeamPlayerBucketItem>();
     const memberCounts: FplSquadPlayCounts[] = [];
     let resolvedMembers = 0;
+    let rawLiveSlots = 0;
+    let rawUpcomingSlots = 0;
 
     for (let idx = 0; idx < members.length; idx += 1) {
       const entryId = isValidFplEntryId(members[idx].playerId);
@@ -3430,17 +3593,44 @@ export async function resolveMatchReducedPlayersData({
         continue;
       }
       resolvedMembers += 1;
+
+      const normalizedChip = (squad.activeChip ?? '').trim().toLowerCase();
+      const isBenchBoost = normalizedChip === 'bboost' || normalizedChip === 'bb';
+      const startingXI = Array.isArray(squad.startingXI)
+        ? squad.startingXI.filter((p) => typeof p.position !== 'number' || p.position <= 11)
+        : [];
+      const bench = Array.isArray(squad.bench)
+        ? squad.bench.filter((p) => typeof p.position !== 'number' || p.position > 11)
+        : [];
+      const pool = isBenchBoost ? [...startingXI, ...bench] : startingXI;
+      for (const slot of pool) {
+        const status = resolvePlayerFixtureBucketStatusClient(slot);
+        if (status === 'live') {
+          rawLiveSlots += 1;
+        } else if (status === 'upcoming') {
+          rawUpcomingSlots += 1;
+        }
+      }
+
       accumulateSquadPlayerBucketsClient(squad, 1, liveMap, upcomingMap);
       memberCounts.push(scaleSquadPlayCounts(computeSquadPlayCounts(squad), 1));
     }
 
+    const { promotedWeight } = reconcileTeamPlayerBucketMapsClient(liveMap, upcomingMap);
+    const counts = resolvedMembers > 0 ? sumSquadPlayCountsList(memberCounts) : null;
+    if (counts && promotedWeight > 0) {
+      counts.playing += promotedWeight;
+      counts.remaining = Math.max(0, counts.remaining - promotedWeight);
+    }
+
     return {
       resolvedMembers,
+      rawSlots: { live: rawLiveSlots, upcoming: rawUpcomingSlots },
       buckets: {
         live: Array.from(liveMap.values()),
         upcoming: Array.from(upcomingMap.values()),
       },
-      counts: resolvedMembers > 0 ? sumSquadPlayCountsList(memberCounts) : null,
+      counts,
     };
   };
 
@@ -3452,6 +3642,45 @@ export async function resolveMatchReducedPlayersData({
   const existingHomeBuckets = getTeamPlayerBucketsForTeam(existingPlayerBuckets, match.homeTeam.name);
   const existingAwayBuckets = getTeamPlayerBucketsForTeam(existingPlayerBuckets, match.awayTeam.name);
 
+  const buildDebugSummary = (
+    teamName: string,
+    memberCount: number,
+    resolvedMembers: number,
+    rawSlots: { live: number; upcoming: number },
+    buckets: TeamPlayerBuckets,
+    counts: TeamPlayCounts | null,
+    reducedSide: { live: ReducedPlayerEntry[]; upcoming: ReducedPlayerEntry[] },
+  ): TeamReducedDebugSummary => {
+    const liveWeight = buckets.live.reduce((acc, i) => acc + (Number.isFinite(i.count) ? i.count : 0), 0);
+    const upcomingWeight = buckets.upcoming.reduce((acc, i) => acc + (Number.isFinite(i.count) ? i.count : 0), 0);
+    const liveBadge = reducedSide.live.reduce((acc, i) => acc + (Number.isFinite(i.count) ? i.count : 0), 0);
+    const upcomingBadge = reducedSide.upcoming.reduce((acc, i) => acc + (Number.isFinite(i.count) ? i.count : 0), 0);
+    const liveKeys = new Set(buckets.live.map((i) => resolveBucketPlayerIdentityClient(i).key));
+    const overlapKeys = buckets.upcoming
+      .map((i) => resolveBucketPlayerIdentityClient(i).key)
+      .filter((k) => Boolean(k) && liveKeys.has(k));
+    const warnings: string[] = [];
+    if (overlapKeys.length > 0) {
+      warnings.push(`overlap=${overlapKeys.join(',')}`);
+    }
+    if (counts && (counts.playing !== liveWeight || counts.remaining !== upcomingWeight)) {
+      warnings.push(
+        `bucket(live=${liveWeight},upcoming=${upcomingWeight})!=counts(playing=${counts.playing},remaining=${counts.remaining})`,
+      );
+    }
+    return {
+      teamName,
+      memberCount,
+      resolvedMembers,
+      rawSlots,
+      weightedBuckets: { live: liveWeight, upcoming: upcomingWeight },
+      teamCounts: counts,
+      reducedBadges: { live: liveBadge, upcoming: upcomingBadge },
+      overlapKeys,
+      mismatchWarning: warnings.length > 0 ? warnings.join(' | ') : null,
+    };
+  };
+
   if (homeRes.resolvedMembers === 0 && awayRes.resolvedMembers === 0) {
     const canReuseServerBuckets =
       teamCountsSource === 'api' &&
@@ -3459,6 +3688,7 @@ export async function resolveMatchReducedPlayersData({
       areTeamBucketsConsistentWithCounts(existingAwayBuckets, existingAwayCounts);
 
     if (canReuseServerBuckets && existingHomeBuckets && existingAwayBuckets) {
+      const comparison = computeReducedPlayersBetweenTeams(existingHomeBuckets, existingAwayBuckets);
       return {
         players,
         squadsByEntryId,
@@ -3466,8 +3696,29 @@ export async function resolveMatchReducedPlayersData({
         awayBuckets: existingAwayBuckets,
         homeCounts: existingHomeCounts,
         awayCounts: existingAwayCounts,
-        comparison: computeReducedPlayersBetweenTeams(existingHomeBuckets, existingAwayBuckets),
+        comparison,
         resolvedRealSquadCount,
+        debugSummary: {
+          event,
+          home: buildDebugSummary(
+            match.homeTeam.name,
+            homeMembers.length,
+            0,
+            { live: existingHomeBuckets.live.length, upcoming: existingHomeBuckets.upcoming.length },
+            existingHomeBuckets,
+            existingHomeCounts,
+            comparison.home,
+          ),
+          away: buildDebugSummary(
+            match.awayTeam.name,
+            awayMembers.length,
+            0,
+            { live: existingAwayBuckets.live.length, upcoming: existingAwayBuckets.upcoming.length },
+            existingAwayBuckets,
+            existingAwayCounts,
+            comparison.away,
+          ),
+        },
       };
     }
 
@@ -3480,6 +3731,8 @@ export async function resolveMatchReducedPlayersData({
     }
   }
 
+  const comparison = computeReducedPlayersBetweenTeams(homeRes.buckets, awayRes.buckets);
+
   return {
     players,
     squadsByEntryId,
@@ -3487,8 +3740,29 @@ export async function resolveMatchReducedPlayersData({
     awayBuckets: awayRes.buckets,
     homeCounts: homeRes.counts,
     awayCounts: awayRes.counts,
-    comparison: computeReducedPlayersBetweenTeams(homeRes.buckets, awayRes.buckets),
+    comparison,
     resolvedRealSquadCount,
+    debugSummary: {
+      event,
+      home: buildDebugSummary(
+        match.homeTeam.name,
+        homeMembers.length,
+        homeRes.resolvedMembers,
+        homeRes.rawSlots,
+        homeRes.buckets,
+        homeRes.counts,
+        comparison.home,
+      ),
+      away: buildDebugSummary(
+        match.awayTeam.name,
+        awayMembers.length,
+        awayRes.resolvedMembers,
+        awayRes.rawSlots,
+        awayRes.buckets,
+        awayRes.counts,
+        comparison.away,
+      ),
+    },
   };
 }
 
