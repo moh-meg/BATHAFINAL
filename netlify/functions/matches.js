@@ -5,7 +5,7 @@ import {
   cleanCellString,
   createTimedCache,
   encodeOneDriveShareId,
-  fetchXlsxBufferFromOneDrive,
+  fetchXlsxBufferCached,
   isValidXlsxBuffer,
   parseCellScore,
   readFirstSheetRows,
@@ -73,11 +73,40 @@ function resolveMatchStage(rawStage) {
   return cleaned;
 }
 
+function resolveAggregateTotalColumns(headerRow) {
+  if (!Array.isArray(headerRow) || headerRow.length === 0) {
+    return { homeTotalCol: -1, awayTotalCol: -1 };
+  }
+  const normalized = headerRow.map((cell) =>
+    cleanCellString(cell).toLowerCase().replace(/\s+/g, ' '),
+  );
+  const homeTotalCol = normalized.findIndex((h) =>
+    ['total1', 'total 1', 'total_1', 'agg1', 'aggregate1'].includes(h),
+  );
+  const awayTotalCol = normalized.findIndex((h) =>
+    ['total2', 'total 2', 'total_2', 'agg2', 'aggregate2'].includes(h),
+  );
+  return { homeTotalCol, awayTotalCol };
+}
+
+export function parseOptionalAggregateTotal(value) {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const str = String(value).trim();
+  if (!str || str === '-') {
+    return null;
+  }
+  const num = Number(str.replace(/,/g, '.'));
+  return Number.isFinite(num) ? num : null;
+}
+
 export function parseExcelRowsToMatches(rows) {
   if (!Array.isArray(rows) || rows.length <= 1) {
     return [];
   }
 
+  const { homeTotalCol, awayTotalCol } = resolveAggregateTotalColumns(rows[0]);
   const matches = [];
 
   for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
@@ -100,6 +129,8 @@ export function parseExcelRowsToMatches(rows) {
 
     const stage = resolveMatchStage(tourCell);
     const hasScores = homeScore !== null && awayScore !== null;
+    const homeTotal = homeTotalCol >= 0 ? parseOptionalAggregateTotal(row[homeTotalCol]) : null;
+    const awayTotal = awayTotalCol >= 0 ? parseOptionalAggregateTotal(row[awayTotalCol]) : null;
 
     matches.push({
       id: `match-${rowIndex}`,
@@ -108,6 +139,8 @@ export function parseExcelRowsToMatches(rows) {
       awayTeam: buildTeamInfo(awayName, `away-${rowIndex}`),
       homeScore,
       awayScore,
+      ...(homeTotal !== null ? { homeTotal } : {}),
+      ...(awayTotal !== null ? { awayTotal } : {}),
       status: hasScores ? 'finished' : 'upcoming',
     });
   }
@@ -120,7 +153,7 @@ async function fetchAndParseOneDriveMatches() {
     process.env.ONEDRIVE_EXCEL_URL,
     DEFAULT_ONEDRIVE_SHARE_URL,
   );
-  const buffer = await fetchXlsxBufferFromOneDrive(targetUrl);
+  const buffer = await fetchXlsxBufferCached(targetUrl, CACHE_TTL_MS);
   const rows = readFirstSheetRows(buffer);
   const matches = parseExcelRowsToMatches(rows);
 

@@ -146,24 +146,44 @@ export function MatchCard({
                 data-testid="score-split"
                 className="font-poster-score grid w-full grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-8 md:gap-12 tabular-nums leading-none text-[#0F0F12]"
               >
-                <span
-                  data-testid="home-score"
-                  className="justify-self-start text-[clamp(1.75rem,7.2vw,2.45rem)] sm:text-[58px] md:text-[72px]"
-                >
-                  {match.homeScore}
-                </span>
+                <div className="flex flex-col items-start justify-self-start">
+                  <span
+                    data-testid="home-score"
+                    className="text-[clamp(1.75rem,7.2vw,2.45rem)] sm:text-[58px] md:text-[72px]"
+                  >
+                    {match.homeScore}
+                  </span>
+                  {typeof match.homeTotal === 'number' && Number.isFinite(match.homeTotal) && (
+                    <span
+                      data-testid="home-total"
+                      className="mt-0.5 self-center font-poster-arabic text-xs sm:text-sm font-extrabold leading-none text-[#475569] tabular-nums"
+                    >
+                      ({match.homeTotal})
+                    </span>
+                  )}
+                </div>
                 <span
                   aria-hidden="true"
                   className="justify-self-center text-[clamp(1.45rem,5.8vw,2rem)] sm:text-[50px] md:text-[62px]"
                 >
                   -
                 </span>
-                <span
-                  data-testid="away-score"
-                  className="justify-self-end text-[clamp(1.75rem,7.2vw,2.45rem)] sm:text-[58px] md:text-[72px]"
-                >
-                  {match.awayScore}
-                </span>
+                <div className="flex flex-col items-end justify-self-end">
+                  <span
+                    data-testid="away-score"
+                    className="text-[clamp(1.75rem,7.2vw,2.45rem)] sm:text-[58px] md:text-[72px]"
+                  >
+                    {match.awayScore}
+                  </span>
+                  {typeof match.awayTotal === 'number' && Number.isFinite(match.awayTotal) && (
+                    <span
+                      data-testid="away-total"
+                      className="mt-0.5 self-center font-poster-arabic text-xs sm:text-sm font-extrabold leading-none text-[#475569] tabular-nums"
+                    >
+                      ({match.awayTotal})
+                    </span>
+                  )}
+                </div>
               </div>
             ) : (
               <div

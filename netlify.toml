@@ -45,6 +45,12 @@
   status = 200
   force = true
 
+[[redirects]]
+  from = "/api/team-of-week"
+  to = "/.netlify/functions/team-of-week"
+  status = 200
+  force = true
+
 [[headers]]
   for = "/assets/*"
   [headers.values]

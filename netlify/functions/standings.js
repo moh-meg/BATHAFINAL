@@ -3,7 +3,7 @@ import {
   CACHE_TTL_MS,
   cleanCellString,
   createTimedCache,
-  fetchXlsxBufferFromOneDrive,
+  fetchXlsxBufferCached,
   readSheetRowsByName,
   resolveConfiguredShareUrl,
 } from '../lib/oneDrive.js';
@@ -129,7 +129,7 @@ async function fetchAndParseOneDriveStandings() {
     process.env.ONEDRIVE_EXCEL_URL,
     DEFAULT_ONEDRIVE_SHARE_URL,
   );
-  const buffer = await fetchXlsxBufferFromOneDrive(targetUrl);
+  const buffer = await fetchXlsxBufferCached(targetUrl, CACHE_TTL_MS);
   const rows = readSheetRowsByName(buffer, STANDINGS_SHEET_NAME);
 
   if (!rows) {

@@ -174,6 +174,27 @@ export async function fetchXlsxBufferFromOneDrive(shareUrl) {
   throw new Error('Could not download a valid PK-signed .xlsx file from OneDrive');
 }
 
+const workbookBufferCaches = new Map();
+
+export async function fetchXlsxBufferCached(
+  shareUrl,
+  ttlMs = CACHE_TTL_MS,
+  nowMs = Date.now(),
+  loader = () => fetchXlsxBufferFromOneDrive(shareUrl),
+) {
+  let cache = workbookBufferCaches.get(shareUrl);
+  if (!cache) {
+    cache = createTimedCache(ttlMs);
+    workbookBufferCaches.set(shareUrl, cache);
+  }
+  const { payload } = await cache.get(nowMs, loader);
+  return payload;
+}
+
+export function resetWorkbookBufferCachesForTests() {
+  workbookBufferCaches.clear();
+}
+
 export function readFirstSheetRows(buffer) {
   const workbook = XLSX.read(buffer, { type: 'buffer' });
   const firstSheetName = workbook.SheetNames[0];

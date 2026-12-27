@@ -18,6 +18,9 @@ import type {
   StandingsFetchResult,
   TeamCountsFetchResult,
   TeamInfo,
+  TeamOfWeekFetchResult,
+  TeamOfWeekFormation,
+  TeamOfWeekPlayer,
   TeamPlayCounts,
   TeamPlayerBucketItem,
   TeamPlayerBuckets,
@@ -51,6 +54,11 @@ export const DEFAULT_STANDINGS_ENDPOINTS = [
 export const DEFAULT_CURRENT_GAMEWEEK_ENDPOINTS = [
   '/api/current-gameweek',
   '/.netlify/functions/current-gameweek',
+] as const;
+
+export const DEFAULT_TEAM_OF_WEEK_ENDPOINTS = [
+  '/api/team-of-week',
+  '/.netlify/functions/team-of-week',
 ] as const;
 
 export const DEFAULT_FPL_EVENT = 15;
@@ -334,6 +342,10 @@ export function normalizeMatchesResponse(raw: unknown): MatchItem[] | null {
 
     const homeScore = normalizeScore(item.homeScore);
     const awayScore = normalizeScore(item.awayScore);
+    const rawHomeTotal = item.homeTotal ?? item.total1;
+    const rawAwayTotal = item.awayTotal ?? item.total2;
+    const homeTotal = parseOptionalAggregateTotalClient(rawHomeTotal);
+    const awayTotal = parseOptionalAggregateTotalClient(rawAwayTotal);
 
     normalized.push({
       id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `match-${i + 1}`,
@@ -342,6 +354,8 @@ export function normalizeMatchesResponse(raw: unknown): MatchItem[] | null {
       awayTeam,
       homeScore,
       awayScore,
+      ...(homeTotal !== null ? { homeTotal } : {}),
+      ...(awayTotal !== null ? { awayTotal } : {}),
       status: normalizeStatus(item.status, homeScore, awayScore),
       kickoffTime:
         typeof item.kickoffTime === 'string' && item.kickoffTime.trim()
@@ -357,11 +371,47 @@ export function hasPkZipSignature(bytes: Uint8Array): boolean {
   return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 }
 
+export function parseOptionalAggregateTotalClient(value: unknown): number | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const str = String(value).trim();
+  if (!str || str === '-') {
+    return null;
+  }
+  const num = Number(str.replace(/,/g, '.'));
+  return Number.isFinite(num) ? num : null;
+}
+
+function resolveAggregateTotalColumnsClient(headerRow: unknown[]): {
+  homeTotalCol: number;
+  awayTotalCol: number;
+} {
+  if (!Array.isArray(headerRow) || headerRow.length === 0) {
+    return { homeTotalCol: -1, awayTotalCol: -1 };
+  }
+  const normalized = headerRow.map((cell) =>
+    cell !== null && cell !== undefined
+      ? String(cell).trim().toLowerCase().replace(/\s+/g, ' ')
+      : '',
+  );
+  const homeTotalCol = normalized.findIndex((h) =>
+    ['total1', 'total 1', 'total_1', 'agg1', 'aggregate1'].includes(h),
+  );
+  const awayTotalCol = normalized.findIndex((h) =>
+    ['total2', 'total 2', 'total_2', 'agg2', 'aggregate2'].includes(h),
+  );
+  return { homeTotalCol, awayTotalCol };
+}
+
 export function parseWorkbookRows(rows: unknown[][]): MatchItem[] {
   if (!Array.isArray(rows) || rows.length <= 1) {
     return [];
   }
 
+  const { homeTotalCol, awayTotalCol } = resolveAggregateTotalColumnsClient(
+    Array.isArray(rows[0]) ? rows[0] : [],
+  );
   const matches: MatchItem[] = [];
 
   for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
@@ -383,6 +433,10 @@ export function parseWorkbookRows(rows: unknown[][]): MatchItem[] {
     }
 
     const hasScores = homeScore !== null && awayScore !== null;
+    const homeTotal =
+      homeTotalCol >= 0 ? parseOptionalAggregateTotalClient(row[homeTotalCol]) : null;
+    const awayTotal =
+      awayTotalCol >= 0 ? parseOptionalAggregateTotalClient(row[awayTotalCol]) : null;
 
     matches.push({
       id: `match-${rowIndex}`,
@@ -405,6 +459,8 @@ export function parseWorkbookRows(rows: unknown[][]): MatchItem[] {
       },
       homeScore,
       awayScore,
+      ...(homeTotal !== null ? { homeTotal } : {}),
+      ...(awayTotal !== null ? { awayTotal } : {}),
       status: hasScores ? 'finished' : 'upcoming',
     });
   }
@@ -691,6 +747,7 @@ export function normalizePlayersResponse(raw: unknown): PlayerItem[] | null {
     }
 
     const scoresByEvent = normalizeScoresByEvent(item.scoresByEvent);
+    const rawPosition = typeof item.position === 'string' ? item.position.trim() : '';
     const playerItem: PlayerItem = {
       id:
         typeof item.id === 'string' && item.id.trim()
@@ -701,6 +758,9 @@ export function normalizePlayersResponse(raw: unknown): PlayerItem[] | null {
       playerId: playerId || '-',
       playerScore: normalizeScore(item.playerScore),
     };
+    if (rawPosition) {
+      playerItem.position = rawPosition;
+    }
     if (scoresByEvent) {
       playerItem.scoresByEvent = scoresByEvent;
     }
@@ -720,10 +780,17 @@ export function parsePlayersWorkbookRows(
 
   const headerRow = Array.isArray(rows[0]) ? rows[0] : [];
   const gwColumns: Array<{ colIndex: number; gw: number }> = [];
+  let positionColIndex = -1;
   for (let colIndex = 0; colIndex < headerRow.length; colIndex += 1) {
     const gw = extractGameweekFromHeaderClient(headerRow[colIndex]);
     if (gw !== null && !gwColumns.some((item) => item.gw === gw)) {
       gwColumns.push({ colIndex, gw });
+    }
+    if (positionColIndex === -1 && headerRow[colIndex] !== null && headerRow[colIndex] !== undefined) {
+      const normalizedHeader = String(headerRow[colIndex]).trim().toLowerCase();
+      if (['position', 'pos', 'role', 'المركز'].includes(normalizedHeader)) {
+        positionColIndex = colIndex;
+      }
     }
   }
 
@@ -735,6 +802,10 @@ export function parsePlayersWorkbookRows(
     const playerName = row[1] !== null && row[1] !== undefined ? String(row[1]).trim() : '';
     const playerId = row[2] !== null && row[2] !== undefined ? String(row[2]).trim() : '';
     const baseScore = normalizeScore(row[3]);
+    const rawPosition =
+      positionColIndex >= 0 && row[positionColIndex] !== null && row[positionColIndex] !== undefined
+        ? String(row[positionColIndex]).trim()
+        : '';
 
     let scoresByEvent: Record<number, number> | undefined;
     if (gwColumns.length > 0) {
@@ -767,6 +838,9 @@ export function parsePlayersWorkbookRows(
       playerId: playerId || '-',
       playerScore,
     };
+    if (rawPosition) {
+      playerItem.position = rawPosition;
+    }
     if (scoresByEvent) {
       playerItem.scoresByEvent = scoresByEvent;
     }
@@ -4225,6 +4299,200 @@ export async function fetchStandingsData(
   }
 
   return { groups: [], hasSheet: false, source: 'error', updatedAt };
+}
+
+function normalizeTeamOfWeekPlayerList(
+  rawList: unknown,
+  fallbackLabel: 'GKP' | 'DEF' | 'MID' | 'FWD',
+): TeamOfWeekPlayer[] {
+  if (!Array.isArray(rawList)) {
+    return [];
+  }
+
+  const normalized: TeamOfWeekPlayer[] = [];
+  for (const item of rawList) {
+    if (!isRecord(item)) {
+      continue;
+    }
+    const elementId =
+      typeof item.elementId === 'number' && Number.isFinite(item.elementId)
+        ? item.elementId
+        : 0;
+    const webName = typeof item.webName === 'string' ? item.webName.trim() : '';
+    if (!elementId || !webName) {
+      continue;
+    }
+    const code = typeof item.code === 'number' && Number.isFinite(item.code) ? item.code : null;
+    const teamCode =
+      typeof item.teamCode === 'number' && Number.isFinite(item.teamCode)
+        ? item.teamCode
+        : null;
+    const photoUrl = typeof item.photoUrl === 'string' ? item.photoUrl.trim() : '';
+    const photoUrls = Array.isArray(item.photoUrls)
+      ? item.photoUrls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+      : photoUrl
+        ? [photoUrl]
+        : [];
+    const points =
+      typeof item.points === 'number' && Number.isFinite(item.points) ? item.points : 0;
+    const minutes =
+      typeof item.minutes === 'number' && Number.isFinite(item.minutes)
+        ? item.minutes
+        : undefined;
+
+    normalized.push({
+      elementId,
+      code,
+      webName,
+      firstName: typeof item.firstName === 'string' ? item.firstName.trim() : undefined,
+      secondName: typeof item.secondName === 'string' ? item.secondName.trim() : undefined,
+      fullName: typeof item.fullName === 'string' ? item.fullName.trim() : undefined,
+      elementType:
+        typeof item.elementType === 'number' && Number.isFinite(item.elementType)
+          ? item.elementType
+          : fallbackLabel === 'GKP'
+            ? 1
+            : fallbackLabel === 'DEF'
+              ? 2
+              : fallbackLabel === 'MID'
+                ? 3
+                : 4,
+      positionLabel: fallbackLabel,
+      teamId:
+        typeof item.teamId === 'number' && Number.isFinite(item.teamId) ? item.teamId : null,
+      teamShortName: typeof item.teamShortName === 'string' ? item.teamShortName.trim() : '',
+      teamName: typeof item.teamName === 'string' ? item.teamName.trim() : undefined,
+      teamCode,
+      photoUrl,
+      photoUrls,
+      ...(minutes !== undefined ? { minutes } : {}),
+      points,
+    });
+  }
+
+  return normalized;
+}
+
+export function normalizeTeamOfWeekResponse(
+  raw: unknown,
+  fallbackGameweek: number = DEFAULT_FPL_EVENT,
+): TeamOfWeekFetchResult | null {
+  if (!isRecord(raw) || !isRecord(raw.visibility)) {
+    return null;
+  }
+
+  const vis = raw.visibility;
+  const teamOfWeekEnabled = vis.teamOfWeekEnabled === true;
+  const playerOfWeekEnabled = vis.playerOfWeekEnabled === true;
+  const isVisible = vis.isVisible === true && teamOfWeekEnabled && playerOfWeekEnabled;
+  const gameweek = parseValidGameweekNumber(raw.gameweek ?? raw.event) ?? fallbackGameweek;
+
+  const rawPlayers = isRecord(raw.players) ? raw.players : {};
+  const players: TeamOfWeekFormation = {
+    gkp: isVisible ? normalizeTeamOfWeekPlayerList(rawPlayers.gkp, 'GKP').slice(0, 1) : [],
+    def: isVisible ? normalizeTeamOfWeekPlayerList(rawPlayers.def, 'DEF').slice(0, 4) : [],
+    mid: isVisible ? normalizeTeamOfWeekPlayerList(rawPlayers.mid, 'MID').slice(0, 3) : [],
+    fwd: isVisible ? normalizeTeamOfWeekPlayerList(rawPlayers.fwd, 'FWD').slice(0, 3) : [],
+  };
+
+  const totalPoints =
+    isVisible && typeof raw.totalPoints === 'number' && Number.isFinite(raw.totalPoints)
+      ? raw.totalPoints
+      : [...players.gkp, ...players.def, ...players.mid, ...players.fwd].reduce(
+          (sum, p) => sum + p.points,
+          0,
+        );
+
+  const sourceRaw = typeof raw.source === 'string' ? raw.source : '';
+  const source: TeamOfWeekFetchResult['source'] =
+    sourceRaw === 'excel' ||
+    sourceRaw === 'fpl' ||
+    sourceRaw === 'gated' ||
+    sourceRaw === 'unavailable'
+      ? sourceRaw
+      : isVisible
+        ? 'excel'
+        : 'gated';
+
+  return {
+    gameweek,
+    event: gameweek,
+    formation: '4-3-3',
+    visibility: {
+      hasSheet: vis.hasSheet === true,
+      teamOfWeekEnabled,
+      playerOfWeekEnabled,
+      isVisible,
+    },
+    players,
+    totalPoints,
+    source,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+  };
+}
+
+export async function fetchTeamOfWeekData(
+  targetEvent?: number | null,
+  endpoints: readonly string[] = DEFAULT_TEAM_OF_WEEK_ENDPOINTS,
+  fetcher: FetchLike = fetch,
+): Promise<TeamOfWeekFetchResult> {
+  const validEvent = parseValidGameweekNumber(targetEvent);
+  const fallbackGw = validEvent ?? DEFAULT_FPL_EVENT;
+  const query = validEvent ? `?event=${validEvent}` : '';
+
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetcher(`${endpoint}${query}`, {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+
+      if (!response.ok) {
+        continue;
+      }
+
+      const contentType = (response.headers?.get('content-type') ?? '').toLowerCase();
+      if (contentType.includes('text/html')) {
+        continue;
+      }
+
+      let payload: unknown;
+      if (typeof response.text === 'function') {
+        const rawText = (await response.text()).trim();
+        if (!rawText || rawText.startsWith('<')) {
+          continue;
+        }
+        payload = JSON.parse(rawText);
+      } else if (typeof response.json === 'function') {
+        payload = await response.json();
+      } else {
+        continue;
+      }
+
+      const normalized = normalizeTeamOfWeekResponse(payload, fallbackGw);
+      if (normalized) {
+        return normalized;
+      }
+    } catch {
+      // Try next configured endpoint
+    }
+  }
+
+  return {
+    gameweek: fallbackGw,
+    event: fallbackGw,
+    formation: '4-3-3',
+    visibility: {
+      hasSheet: false,
+      teamOfWeekEnabled: false,
+      playerOfWeekEnabled: false,
+      isVisible: false,
+    },
+    players: { gkp: [], def: [], mid: [], fwd: [] },
+    totalPoints: 0,
+    source: 'error',
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 

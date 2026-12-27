@@ -16,6 +16,8 @@ export interface MatchItem {
   awayTeam: TeamInfo;
   homeScore: number | null;
   awayScore: number | null;
+  homeTotal?: number | null;
+  awayTotal?: number | null;
   status: MatchStatus;
   kickoffTime?: string;
 }
@@ -32,6 +34,7 @@ export interface PlayerItem {
   playerName: string;
   playerId: string;
   playerScore: number | null;
+  position?: string | null;
   scoresByEvent?: Record<number, number>;
 }
 
@@ -189,4 +192,46 @@ export interface StandingsFetchResult {
   updatedAt: string;
 }
 
+export interface WeeklyAwardsVisibility {
+  hasSheet: boolean;
+  teamOfWeekEnabled: boolean;
+  playerOfWeekEnabled: boolean;
+  isVisible: boolean;
+}
 
+export interface TeamOfWeekPlayer {
+  elementId: number;
+  code: number | null;
+  webName: string;
+  firstName?: string;
+  secondName?: string;
+  fullName?: string;
+  elementType: number;
+  positionLabel: 'GKP' | 'DEF' | 'MID' | 'FWD';
+  teamId?: number | null;
+  teamShortName: string;
+  teamName?: string;
+  teamCode?: number | null;
+  photoUrl: string;
+  photoUrls?: string[];
+  minutes?: number;
+  points: number;
+}
+
+export interface TeamOfWeekFormation {
+  gkp: TeamOfWeekPlayer[];
+  def: TeamOfWeekPlayer[];
+  mid: TeamOfWeekPlayer[];
+  fwd: TeamOfWeekPlayer[];
+}
+
+export interface TeamOfWeekFetchResult {
+  gameweek: number;
+  event: number;
+  formation: '4-3-3';
+  visibility: WeeklyAwardsVisibility;
+  players: TeamOfWeekFormation;
+  totalPoints: number;
+  source: 'excel' | 'fpl' | 'gated' | 'unavailable' | 'error';
+  updatedAt: string;
+}

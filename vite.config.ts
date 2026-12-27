@@ -43,6 +43,11 @@ function localNetlifyFunctionsPlugin(): Plugin {
           reqPath === '/.netlify/functions/current-gameweek'
         ) {
           fnRelativePath = 'netlify/functions/current-gameweek.js';
+        } else if (
+          reqPath === '/api/team-of-week' ||
+          reqPath === '/.netlify/functions/team-of-week'
+        ) {
+          fnRelativePath = 'netlify/functions/team-of-week.js';
         }
 
         if (!fnRelativePath) {

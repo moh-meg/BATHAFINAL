@@ -108,7 +108,7 @@ function ClubShirtFallbackAvatar({
   );
 }
 
-function PlayerHeadshot({
+export function PlayerHeadshot({
   photoUrls,
   photoUrl,
   webName,

@@ -82,6 +82,26 @@ test('parseExcelRowsToMatches filters Column E (tour) to الدور التمهي
   assert.equal(matches[1].stage, 'الدور التمهيدي');
   assert.equal(matches[1].homeTeam.logoUrl, '/logos/CARDIFF.PNG');
   assert.equal(matches[1].awayTeam.logoUrl, '/logos/LIVERPOOL.png');
+  assert.equal(matches[1].homeTotal, undefined);
+  assert.equal(matches[1].awayTotal, undefined);
+});
+
+test('parseExcelRowsToMatches parses optional total1 and total2 columns and omits blanks or dashes', () => {
+  const rows = [
+    ['team 1', 'score 1', 'score 2', 'team 2', 'tour', 'total1', 'total2'],
+    ['BRISTOL', 2, 1, 'SWANSEA CITY', 'الدور التمهيدي', 145, 0],
+    ['CARDIFF', 3, 2, 'Liverpool', 'الدور التمهيدي', '', '-'],
+    ['WATFORD', 1, 1, 'MIDDLESBROUGH', 'الدور التمهيدي', null, undefined],
+  ];
+
+  const matches = parseExcelRowsToMatches(rows);
+  assert.equal(matches.length, 3);
+  assert.equal(matches[0].homeTotal, 145);
+  assert.equal(matches[0].awayTotal, 0);
+  assert.equal('homeTotal' in matches[1], false);
+  assert.equal('awayTotal' in matches[1], false);
+  assert.equal('homeTotal' in matches[2], false);
+  assert.equal('awayTotal' in matches[2], false);
 });
 
 test('getMatchesWithCache caches for 90s and coalesces concurrent requests', async () => {

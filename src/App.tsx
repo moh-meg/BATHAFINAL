@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { ArabicFooter } from './components/ArabicFooter';
 import { FplSquadModal } from './components/FplSquadModal';
@@ -6,9 +6,11 @@ import { HeroTitle } from './components/HeroTitle';
 import { LeagueBrandBadge } from './components/LeagueBrandBadge';
 import { MatchCard } from './components/MatchCard';
 import { MatchCardSkeleton } from './components/MatchCardSkeleton';
+import { PlayerOfTheWeekView } from './components/PlayerOfTheWeekView';
 import { PosterBackground } from './components/PosterBackground';
 import { ReducedPlayersModal } from './components/ReducedPlayersModal';
 import { StandingsView } from './components/StandingsView';
+import { computePlayerOfTheWeek } from './utils/playerOfTheWeek';
 import type {
   FplSquadData,
   MatchItem,
@@ -17,6 +19,7 @@ import type {
   StandingGroup,
   StandingsFetchResult,
   TeamCountsFetchResult,
+  TeamOfWeekFetchResult,
   TeamPlayCounts,
   TeamPlayerBuckets,
 } from './types/match';
@@ -27,12 +30,13 @@ import {
   fetchPlayersData,
   fetchStandingsData,
   fetchTeamCountsData,
+  fetchTeamOfWeekData,
   getTeamCountsForTeam,
   normalizeTeamKey,
   resolveMatchReducedPlayersData,
 } from './utils/matchesService';
 
-type ActiveViewTab = 'matches' | 'standings';
+type ActiveViewTab = 'matches' | 'standings' | 'potw';
 
 const AUTO_REFRESH_INTERVAL_MS = 60_000;
 
@@ -50,6 +54,8 @@ export default function App() {
   const [teamCounts, setTeamCounts] = useState<Record<string, TeamPlayCounts>>({});
   const [teamPlayerBuckets, setTeamPlayerBuckets] = useState<Record<string, TeamPlayerBuckets>>({});
   const [isLoadingTeamCounts, setIsLoadingTeamCounts] = useState<boolean>(true);
+  const [teamOfWeek, setTeamOfWeek] = useState<TeamOfWeekFetchResult | null>(null);
+  const [isLoadingTeamOfWeek, setIsLoadingTeamOfWeek] = useState<boolean>(true);
   const [expandedMatchId, setExpandedMatchId] = useState<string | null>(null);
   const [selectedPlayer, setSelectedPlayer] = useState<PlayerItem | null>(null);
   const [selectedReducedMatch, setSelectedReducedMatch] = useState<MatchItem | null>(null);
@@ -91,6 +97,22 @@ export default function App() {
       setIsLoadingStandings(false);
     }
   }, []);
+
+  const loadTeamOfWeek = useCallback(
+    async (isInitial: boolean, targetEvent?: number | null) => {
+      if (isInitial) {
+        setIsLoadingTeamOfWeek(true);
+      }
+
+      const result = await fetchTeamOfWeekData(targetEvent ?? null);
+      setTeamOfWeek(result);
+
+      if (isInitial) {
+        setIsLoadingTeamOfWeek(false);
+      }
+    },
+    [],
+  );
 
   const loadTeamCounts = useCallback(
     async (loadedPlayers: readonly PlayerItem[], showSpinner: boolean, targetEvent?: number | null) => {
@@ -152,12 +174,14 @@ export default function App() {
     let active = true;
 
     const runInitialLoad = async () => {
-      const [matchesResult, playersResult, standingsResult, gwResult] = await Promise.all([
-        fetchMatchesData(),
-        fetchPlayersData(),
-        fetchStandingsData(),
-        fetchCurrentGameweekData(),
-      ]);
+      const [matchesResult, playersResult, standingsResult, gwResult, totwResult] =
+        await Promise.all([
+          fetchMatchesData(),
+          fetchPlayersData(),
+          fetchStandingsData(),
+          fetchCurrentGameweekData(),
+          fetchTeamOfWeekData(null),
+        ]);
       if (!active) {
         return;
       }
@@ -169,6 +193,8 @@ export default function App() {
       setStandingsHasSheet(standingsResult.hasSheet);
       setStandingsSource(standingsResult.source);
       setIsLoadingStandings(false);
+      setTeamOfWeek(totwResult);
+      setIsLoadingTeamOfWeek(false);
       playersRef.current = playersResult.players;
       setPlayers(playersResult.players);
       hasLoadedPlayersRef.current = true;
@@ -206,6 +232,7 @@ export default function App() {
         void loadMatches(false);
         void loadStandings(false);
         void loadPlayers(false);
+        void loadTeamOfWeek(false, activeGameweekRef.current);
       }
     }, AUTO_REFRESH_INTERVAL_MS);
 
@@ -213,7 +240,7 @@ export default function App() {
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [loadMatches, loadPlayers, loadStandings]);
+  }, [loadMatches, loadPlayers, loadStandings, loadTeamOfWeek]);
 
   const handleToggleMatch = useCallback(
     (matchId: string) => {
@@ -337,6 +364,11 @@ export default function App() {
     setIsLoadingReducedPlayers(false);
   }, []);
 
+  const playerOfTheWeek = useMemo(
+    () => computePlayerOfTheWeek(players, activeGameweek, 10),
+    [players, activeGameweek],
+  );
+
   const leagueLogoUrl =
     typeof import.meta.env.VITE_LEAGUE_LOGO_URL === 'string' &&
     import.meta.env.VITE_LEAGUE_LOGO_URL.trim()
@@ -362,7 +394,7 @@ export default function App() {
           >
             <HeroTitle />
 
-            {/* Matches / Standings Toggle */}
+            {/* Matches / Standings / Player of the Week Toggle */}
             <div
               role="tablist"
               dir="rtl"
@@ -378,7 +410,7 @@ export default function App() {
                 aria-controls="panel-matches"
                 data-testid="tab-matches"
                 onClick={() => setActiveTab('matches')}
-                className={`min-h-[44px] cursor-pointer whitespace-nowrap shrink-0 rounded-md px-5 sm:px-7 text-sm sm:text-base font-extrabold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFD60A] ${
+                className={`min-h-[44px] cursor-pointer whitespace-nowrap shrink-0 rounded-md px-3 sm:px-6 text-xs sm:text-base font-extrabold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFD60A] ${
                   activeTab === 'matches'
                     ? 'bg-[#FFD60A] text-[#0B1B4D] shadow-sm'
                     : 'text-white/85 hover:bg-white/10 hover:text-white'
@@ -394,13 +426,29 @@ export default function App() {
                 aria-controls="panel-standings"
                 data-testid="tab-standings"
                 onClick={() => setActiveTab('standings')}
-                className={`min-h-[44px] cursor-pointer whitespace-nowrap shrink-0 rounded-md px-5 sm:px-7 text-sm sm:text-base font-extrabold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFD60A] ${
+                className={`min-h-[44px] cursor-pointer whitespace-nowrap shrink-0 rounded-md px-3 sm:px-6 text-xs sm:text-base font-extrabold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFD60A] ${
                   activeTab === 'standings'
                     ? 'bg-[#FFD60A] text-[#0B1B4D] shadow-sm'
                     : 'text-white/85 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 الترتيب
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-potw"
+                aria-selected={activeTab === 'potw'}
+                aria-controls="panel-potw"
+                data-testid="tab-potw"
+                onClick={() => setActiveTab('potw')}
+                className={`min-h-[44px] cursor-pointer whitespace-nowrap shrink-0 rounded-md px-3 sm:px-6 text-xs sm:text-base font-extrabold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFD60A] ${
+                  activeTab === 'potw'
+                    ? 'bg-[#FFD60A] text-[#0B1B4D] shadow-sm'
+                    : 'text-white/85 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                لاعب الأسبوع
               </button>
             </div>
 
@@ -452,7 +500,7 @@ export default function App() {
                   ))
                 )}
               </section>
-            ) : (
+            ) : activeTab === 'standings' ? (
               <div
                 id="panel-standings"
                 role="tabpanel"
@@ -465,6 +513,26 @@ export default function App() {
                   hasSheet={standingsHasSheet}
                   source={standingsSource}
                   onRetry={() => void loadStandings(true)}
+                />
+              </div>
+            ) : (
+              <div
+                id="panel-potw"
+                role="tabpanel"
+                aria-labelledby="tab-potw"
+                className="w-full"
+              >
+                <PlayerOfTheWeekView
+                  summary={playerOfTheWeek}
+                  players={players}
+                  activeGameweek={activeGameweek}
+                  visibility={teamOfWeek?.visibility ?? null}
+                  isLoading={
+                    isLoadingTeamOfWeek ||
+                    isLoadingPlayers ||
+                    (!hasLoadedPlayersRef.current && players.length === 0)
+                  }
+                  onSelectPlayer={handleSelectPlayer}
                 />
               </div>
             )}

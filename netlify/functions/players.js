@@ -104,10 +104,17 @@ export function parseExcelRowsToPlayers(rows, targetEvent = null) {
 
   const headerRow = Array.isArray(rows[0]) ? rows[0] : [];
   const gwColumns = [];
+  let positionColIndex = -1;
   for (let colIndex = 0; colIndex < headerRow.length; colIndex += 1) {
     const gw = extractGameweekFromHeader(headerRow[colIndex]);
     if (gw !== null && !gwColumns.some((item) => item.gw === gw)) {
       gwColumns.push({ colIndex, gw });
+    }
+    if (positionColIndex === -1) {
+      const normalizedHeader = cleanCellString(headerRow[colIndex]).toLowerCase();
+      if (['position', 'pos', 'role', 'المركز'].includes(normalizedHeader)) {
+        positionColIndex = colIndex;
+      }
     }
   }
 
@@ -120,6 +127,7 @@ export function parseExcelRowsToPlayers(rows, targetEvent = null) {
     const playerName = cleanCellString(row[1]);
     const playerId = cleanCellString(row[2]);
     const baseScore = parseCellScore(row[3]);
+    const rawPosition = positionColIndex >= 0 ? cleanCellString(row[positionColIndex]) : '';
 
     /** @type {Record<number, number> | null} */
     let scoresByEvent = null;
@@ -154,6 +162,9 @@ export function parseExcelRowsToPlayers(rows, targetEvent = null) {
       playerId: playerId || '-',
       playerScore,
     };
+    if (rawPosition) {
+      playerObj.position = rawPosition;
+    }
     if (scoresByEvent) {
       playerObj.scoresByEvent = scoresByEvent;
     }
