@@ -67,7 +67,7 @@ export const PRELIMINARY_ROUND_TOUR = 'الدور التمهيدي';
 export const STANDINGS_SHEET_NAME = 'Sheet2';
 
 export const DEFAULT_ONEDRIVE_DOWNLOAD_URLS = [
-  'https://onedrive.live.com/personal/13310541d7ff2949/_layouts/15/download.aspx?share=IQCa819eDxX5RJBkUo6rcRrNAbXaYV5W9B98WTnFZfSSsew',
+  'https://onedrive.live.com/personal/13310541d7ff2949/_layouts/15/download.aspx?share=IQBdMUonvKKTR7DCRHnnSy6BAcCuuC3unPSI17-EBv0L5wI',
 ] as const;
 
 export const DEFAULT_PLAYERS_ONEDRIVE_DOWNLOAD_URLS = [

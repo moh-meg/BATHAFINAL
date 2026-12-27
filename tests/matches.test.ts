@@ -17,7 +17,7 @@ test('resolveOneDriveDownloadUrl and buildOneDriveDownloadCandidates produce Sha
   const url = resolveOneDriveDownloadUrl(DEFAULT_ONEDRIVE_SHARE_URL);
   assert.equal(
     url,
-    'https://onedrive.live.com/personal/13310541d7ff2949/_layouts/15/download.aspx?share=IQCa819eDxX5RJBkUo6rcRrNAbXaYV5W9B98WTnFZfSSsew',
+    'https://onedrive.live.com/personal/13310541d7ff2949/_layouts/15/download.aspx?share=IQBdMUonvKKTR7DCRHnnSy6BAcCuuC3unPSI17-EBv0L5wI',
   );
 
   const mdUrl = resolveOneDriveDownloadUrl(

@@ -15,7 +15,7 @@ import {
 import { resolveExactTeamLogoUrl } from '../lib/teamLogos.js';
 
 export const DEFAULT_ONEDRIVE_SHARE_URL =
-  'https://1drv.ms/x/c/13310541d7ff2949/IQCa819eDxX5RJBkUo6rcRrNAbXaYV5W9B98WTnFZfSSsew?e=LmocQi';
+  'https://1drv.ms/x/c/13310541d7ff2949/IQBdMUonvKKTR7DCRHnnSy6BAcCuuC3unPSI17-EBv0L5wI?e=bQg2Ua';
 
 export const PRELIMINARY_ROUND_TOUR = 'الدور التمهيدي';
 
